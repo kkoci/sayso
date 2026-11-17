@@ -16,8 +16,8 @@ All commands run from the repo root (`C:\Users\kkoci\Documents\concordium\mandat
 | 4 payment path | code done and tested offline (dry run, verifier negatives); live run needs **STOP 2 to 4** |
 | 5 Phala | researched (Q7 answered from docs + contract source); deploy needs **STOP 2** and **STOP 5** |
 
-Read `SPIKES.md` Q9 first: three findings change how we deploy (public `/attest`, env vars not
-measured on Phala, memo display).
+Read `SPIKES.md` Q9 first: four findings change things (web-sdk 12.0.2 computes the wrong
+transaction hash, already fixed; public `/attest`; env vars not measured on Phala; memo display).
 
 ## Decisions I need from you (short answers are fine)
 
