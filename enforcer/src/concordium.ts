@@ -53,7 +53,7 @@ export async function buildPayment(p: {
   if (p.memo.length > 256) throw new Error('memo over 256 bytes');
   const signable = Transaction.transfer(
     { amount: CcdAmount.fromMicroCcd(p.microCcd), toAddress: AccountAddress.fromBase58(p.to) },
-    new DataBlob(p.memo.slice().buffer),
+    new DataBlob(new Uint8Array(p.memo).buffer),
   )
     .addMetadata({
       sender: AccountAddress.fromBase58(p.sender),
@@ -72,7 +72,7 @@ export async function buildRegisterData(p: {
   expiry: number;
   signer: AccountSigner;
 }): Promise<BuiltTx> {
-  const signable = Transaction.registerData({ data: new DataBlob(p.data.slice().buffer) })
+  const signable = Transaction.registerData({ data: new DataBlob(new Uint8Array(p.data).buffer) })
     .addMetadata({
       sender: AccountAddress.fromBase58(p.sender),
       nonce: SequenceNumber.create(p.nonce),
