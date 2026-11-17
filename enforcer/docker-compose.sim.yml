@@ -1,0 +1,32 @@
+# Local run against the dstack simulator (built from Dstack-TEE/dstack v0.6.4, see simulator/).
+#   docker compose -f enforcer/docker-compose.sim.yml up --build
+# Only the enforcer mounts the socket volume. Simulator keys are fake: never put them on a real account.
+name: mandate-sim
+services:
+  dstack-simulator:
+    build: ../simulator
+    image: mandate/dstack-simulator:v0.6.4
+    volumes:
+      - dstack-socket:/var/run/dstack
+  enforcer:
+    build:
+      context: ..
+      dockerfile: enforcer/Dockerfile
+    image: mandate/enforcer:dev
+    depends_on: [dstack-simulator]
+    user: "0"  # the simulator's socket is root-owned inside the shared volume
+    environment:
+      DSTACK_SOCKET: /var/run/dstack/dstack.sock
+      ENFORCER_TOKEN: ${ENFORCER_TOKEN:-dev-token-change-me}
+      ENFORCER_DEV_ATTEST_ANY: "1"          # simulator only: lets /attest be exercised directly
+      ENFORCER_ALLOW_BROADCAST: "0"         # never broadcast from the simulator
+      MANDATE_SPENDING: ${MANDATE_SPENDING:-}
+      MANDATE_CONTROL: ${MANDATE_CONTROL:-}
+      MANDATE_SHOP: ${MANDATE_SHOP:-}
+    volumes:
+      - dstack-socket:/var/run/dstack
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: on-failure:3
+volumes:
+  dstack-socket:

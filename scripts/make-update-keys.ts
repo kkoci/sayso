@@ -27,7 +27,9 @@ if (!values.enforcer || !values.spending || !values.control) {
 }
 
 const keys = await fetchEnforcerKeys(values.enforcer);
-const looksSimulated = /simulator/i.test(keys.agent_version.version + keys.agent_version.rev + keys.app_name) || keys.os_image_hash === '' || process.env.FORCE_SIMULATOR_DETECT === '1';
+// The dstack simulator (sdk/simulator, v0.6.4) reports app_id 5bb4ff9a... and app_name "guest-agent".
+const SIMULATOR_APP_IDS = ['5bb4ff9a3837357f19dc176407a5709c62eb6c56'];
+const looksSimulated = SIMULATOR_APP_IDS.includes(keys.app_id) || keys.app_name === 'guest-agent' || /simulator/i.test(keys.agent_version.version + keys.agent_version.rev) || keys.os_image_hash === '';
 if (looksSimulated && !values['allow-simulator-keys']) {
   console.error('These keys look like they come from the dstack SIMULATOR (agent/app name or empty OS image hash).');
   console.error('Simulator keys must never go on a real account without the owner saying so. Pass --allow-simulator-keys only with that OK.');

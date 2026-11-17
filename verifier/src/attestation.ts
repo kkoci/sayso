@@ -14,6 +14,8 @@ export interface ParsedAttestation {
   stackKind: string;
   reportData: Uint8Array;
   hasQuote: boolean;
+  /** For TDX: report_data as it appears inside the (not yet signature-checked) quote, TD report offset 568. */
+  quoteReportData?: Uint8Array;
   hasEventLog: boolean;
 }
 
@@ -32,12 +34,17 @@ export function parseVersionedAttestation(att: Uint8Array): ParsedAttestation {
   const stack = doc.stack as { kind?: string; data?: Record<string, unknown> } | undefined;
   const rd = bytes(stack?.data?.report_data);
   if (!rd) throw new Error('attestation has no stack.data.report_data');
+  const quote = bytes(platform?.data?.quote);
+  let quoteReportData: Uint8Array | undefined;
+  // TDX quote v4: 48-byte header, then the TD report body whose last 64 bytes are REPORTDATA.
+  if (quote && quote.length >= 632 && (platform?.kind === 'tdx' || platform?.kind === 'gcp-tdx')) quoteReportData = quote.subarray(568, 632);
   return {
+    quoteReportData,
     version: Number(doc.version ?? -1),
     platformKind: String(platform?.kind ?? ''),
     stackKind: String(stack?.kind ?? ''),
     reportData: rd,
-    hasQuote: bytes(platform?.data?.quote) !== undefined,
+    hasQuote: quote !== undefined,
     hasEventLog: platform?.data?.event_log !== undefined,
   };
 }

@@ -98,7 +98,9 @@ async function world() {
     accountInfo: async (a) => info(a, keys[a]!),
   };
   const rd = reportData(pid, pay.hashFromNode, mandate.enforcer.spend_key);
-  const attestation = toHex(encode({ version: 1, platform: { kind: 'tdx', data: { quote: new Uint8Array(8), event_log: '[]' } }, stack: { kind: 'dstack', data: { report_data: rd } } }));
+  const fakeQuote = new Uint8Array(1000);
+  fakeQuote.set(rd, 568);
+  const attestation = toHex(encode({ version: 1, platform: { kind: 'tdx', data: { quote: Array.from(fakeQuote), event_log: '[]' } }, stack: { kind: 'dstack', data: { report_data: Array.from(rd) } } }));
   const receipt: SpikeReceipt = {
     v: 1, mandate, mandate_signature: '', identity_proof: null, quote, quote_signature: await sigOf(quote), purchase_record: record,
     reservation: { kind: 'register-data-standin', tx: res.hashFromNode, block: 'b1'.repeat(32), index: 0 },

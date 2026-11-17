@@ -142,6 +142,9 @@ export async function checkPayment(receipt: SpikeReceipt, chain: PaymentChain): 
       r.fail('10', `attestation unreadable: ${(e as Error).message}`);
     }
     r.require(toHex(parsed.reportData) === want, '10', 'the attestation itself carries different report data');
+    if (parsed.platformKind === 'tdx' || parsed.platformKind === 'gcp-tdx') {
+      r.require(parsed.quoteReportData && toHex(parsed.quoteReportData) === want, '10', 'the TDX quote inside the attestation carries different report data');
+    }
     r.pass('10', `report data commits to (purchase_id, tx_hash, spend_key); platform ${parsed.platformKind}. TODO: TDX quote + collateral + compose-hash check`);
   });
 }
