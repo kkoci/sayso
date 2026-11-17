@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "network": "4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796",
+  "contract": "<0,0>",
+  "principal_account": "35G83kEaPTNk9DkdkbXtGyRiBvZpxAbqgYSzdLMfJLkKwHU7TE",
+  "agent": "ccd:testnet:agent-registry:placeholder/1",
+  "spending_account": "3Cn4s3SJMEXMTroMva4pEM5WGER1CVKtj1nk6ypKwg7AJV6JqA",
+  "enforcer": {
+    "spend_key": "a3dc149fd5b765eab2eb7d3174fa939e39386898f10b15b7b146f6f1358ecf2a",
+    "control_account": "3LJ1gLe2K1fxnVr66YbkBijJLYGBSp3wmV8VadGzb1TzcXNtAV",
+    "key_version": 1,
+    "allowed_code": ["0000000000000000000000000000000000000000000000000000000000000001"]
+  },
+  "token": { "kind": "CCD", "id": "CCD", "decimals": 6 },
+  "cap": "50000000",
+  "per_item_cap": "50000000",
+  "merchants": ["3ToxVdqkGnpa78tpGX8g96P6Qr7Mh8mzoxUF4GjfELppvEgeDe"],
+  "categories": ["wine"],
+  "required_proof": { "min_age": 18, "country_in": ["GB"] },
+  "not_before": "2026-11-25T12:00:00Z",
+  "expiry": "2026-11-25T23:59:59Z",
+  "exec_window_s": 60,
+  "nonce": "000102030405060708090a0b0c0d0e0f"
+}

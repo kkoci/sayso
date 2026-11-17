@@ -12,5 +12,8 @@
   "dependencies": {
     "@noble/hashes": "^2.4.0",
     "canonicalize": "^5.1.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
   }
 }

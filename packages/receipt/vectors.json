@@ -1,0 +1,83 @@
+{
+  "description": "Mandate receipt spec v1.1 test vectors. Hash = SHA-256(domain || 0x00 || JCS(object)).",
+  "inputs": {
+    "mandate": {
+      "v": 1,
+      "network": "4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796",
+      "contract": "<0,0>",
+      "principal_account": "35G83kEaPTNk9DkdkbXtGyRiBvZpxAbqgYSzdLMfJLkKwHU7TE",
+      "agent": "ccd:testnet:agent-registry:placeholder/1",
+      "spending_account": "3Cn4s3SJMEXMTroMva4pEM5WGER1CVKtj1nk6ypKwg7AJV6JqA",
+      "enforcer": {
+        "spend_key": "a3dc149fd5b765eab2eb7d3174fa939e39386898f10b15b7b146f6f1358ecf2a",
+        "control_account": "3LJ1gLe2K1fxnVr66YbkBijJLYGBSp3wmV8VadGzb1TzcXNtAV",
+        "key_version": 1,
+        "allowed_code": [
+          "0000000000000000000000000000000000000000000000000000000000000001"
+        ]
+      },
+      "token": {
+        "kind": "CCD",
+        "id": "CCD",
+        "decimals": 6
+      },
+      "cap": "50000000",
+      "per_item_cap": "50000000",
+      "merchants": [
+        "3ToxVdqkGnpa78tpGX8g96P6Qr7Mh8mzoxUF4GjfELppvEgeDe"
+      ],
+      "categories": [
+        "wine"
+      ],
+      "required_proof": {
+        "min_age": 18,
+        "country_in": [
+          "GB"
+        ]
+      },
+      "not_before": "2026-11-25T12:00:00Z",
+      "expiry": "2026-11-25T23:59:59Z",
+      "exec_window_s": 60,
+      "nonce": "000102030405060708090a0b0c0d0e0f"
+    },
+    "quote": {
+      "v": 1,
+      "mandate_id": "3a8ad7b631ea70591950348e6cbd2c169e589bcb6d2759debc07d9f9c973b3d1",
+      "merchant": "3ToxVdqkGnpa78tpGX8g96P6Qr7Mh8mzoxUF4GjfELppvEgeDe",
+      "pay_to": "3ToxVdqkGnpa78tpGX8g96P6Qr7Mh8mzoxUF4GjfELppvEgeDe",
+      "item": "Rioja Reserva 2019, 75cl",
+      "category": "wine",
+      "token": {
+        "kind": "CCD",
+        "id": "CCD",
+        "decimals": 6
+      },
+      "amount": "30000000",
+      "issued_at": "2026-11-25T14:00:00Z",
+      "expiry": "2026-11-25T14:05:00Z",
+      "quote_nonce": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+    },
+    "purchase_record": {
+      "v": 1,
+      "mandate_id": "3a8ad7b631ea70591950348e6cbd2c169e589bcb6d2759debc07d9f9c973b3d1",
+      "quote_id": "523887249da37c8438255b48293b9ed8e2fd3e4ff7e482d2c8d433a4de0bd15f",
+      "agent": "ccd:testnet:agent-registry:placeholder/1",
+      "token": {
+        "kind": "CCD",
+        "id": "CCD",
+        "decimals": 6
+      },
+      "amount": "30000000",
+      "pay_to": "3ToxVdqkGnpa78tpGX8g96P6Qr7Mh8mzoxUF4GjfELppvEgeDe"
+    },
+    "tx_hash": "abababababababababababababababababababababababababababababababab",
+    "spend_key": "a3dc149fd5b765eab2eb7d3174fa939e39386898f10b15b7b146f6f1358ecf2a"
+  },
+  "expected": {
+    "mandate_id": "3a8ad7b631ea70591950348e6cbd2c169e589bcb6d2759debc07d9f9c973b3d1",
+    "quote_id": "523887249da37c8438255b48293b9ed8e2fd3e4ff7e482d2c8d433a4de0bd15f",
+    "purchase_id": "9a4c8a4f586df0f7b113451a4679f26fb70077db9d6ccf14819d08a7e47ba8fd",
+    "memo": "58209a4c8a4f586df0f7b113451a4679f26fb70077db9d6ccf14819d08a7e47ba8fd",
+    "report_data": "0da5c41dc927a9b900bd096798fbb6550e1f36f8d6782810ce67c41f8da2ef079472705a1c27d5f093e4dda2a0114a1e3d2954567fe17cd4753721444a92a4c6"
+  }
+}
