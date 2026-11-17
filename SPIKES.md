@@ -235,6 +235,9 @@ HTTP 429 rate limits). Results go to `out/spikes/readback.json`.
 - Full attestation verification in the verifier: TDX quote signature and collateral (Intel PCS or a
   PCCS), RTMR3 event-log replay to the compose hash, OS image measurement. Use `dstack-verifier`
   (Dstack-TEE/dstack, release `verifier-v0.6.5`) or its wasm build (`verifier-wasm-v0.1.0`).
-- Verify the `GetKey` signature chain (link 0 recovers the app root key, link 1 against the KMS root
-  key) in the verifier.
+- `GetKey` signature chain: implemented in `verifier/src/keychain.ts` (link 0 recovers the app root
+  key, link 1 recovers the KMS root key; low-S enforced). It reproduces the spec's link-0 test vector
+  exactly, and verifies the simulator's chains (app root `02818494…`, KMS root `0321529e…`). Still to
+  do: pin the real KMS root key as the anchor (from `DstackKms.kmsInfo().k256Pubkey` for Onchain KMS)
+  and wire the check into `check-payment`.
 - Persist the in-flight purchase so a restarted enforcer can only rebroadcast the same payment.
