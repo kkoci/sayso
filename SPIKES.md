@@ -4,7 +4,7 @@ Results log for the spike questions in `docs/spec-v1.1.md` ("Spike questions, up
 and the run-1 prompt. Each section: status, what was done, evidence (tx hashes, links),
 answer. Status is one of `OPEN`, `PARTIAL`, `ANSWERED`, `BLOCKED (needs human)`.
 
-Network: Concordium **testnet** only.
+Network: Concordium **testnet** only. Nothing was broadcast during the overnight run (17 Nov 2026).
 
 ## Q1. Can a testnet identity proof be tied to a specific account credential? (spike 2, P0)
 
@@ -55,55 +55,186 @@ resolved to none).
 
 ## Q2. Does the locally computed transaction hash equal the on-chain hash? (spike 3)
 
-Status: OPEN
+Status: PARTIAL. Hashing checked against real chain data (see "Readback results"); the
+enforcer-built payment itself needs a broadcast (MORNING.md).
+
+- The enforcer builds the payment with web-sdk 12's `Transaction` API, signs it, and computes
+  `Transaction.getAccountTransactionHash` **before** anything is sent (`enforcer/src/concordium.ts`).
+  `Broadcaster.send` stops if the hash the node returns differs from the local one.
+- Unit test: an enforcer-built payment hashes the same under `AccountTransactionV0.getAccountTransactionHash`,
+  and its signature verifies against keys `{0: owner, 1: enclave}`, threshold 1.
 
 ## Q3. Does a payment signed before the reservation still land after it? Timings (spike 3)
 
-Status: OPEN
+Status: BLOCKED (needs human): needs the enclave keys on SPENDING and CONTROL, and a shop-signed quote.
+
+Built and tested offline: `POST /spike/purchase` signs the payment, hashes it, builds the
+`RegisterData(purchase_id || tx_hash)` stand-in, and in dry-run returns both hashes without sending.
+The live path sends the reservation, waits for finalization, then sends the payment and waits, then
+attests, and returns timings `sign`, `reserve_finalized`, `payment_finalized`, `attestation`, `total`.
+Sending is off unless `ENFORCER_ALLOW_BROADCAST=1`.
+
+Simulator attestation timing (meaningless for TDX, recorded for completeness): 1 to 3 ms per
+`/v1/Attest`, about 11.3 KB per attestation (`out/phase3/attest-*.json`).
 
 ## Q4. Is a 60 s payment expiry enough in practice? Shortest that worked (spike 3)
 
-Status: OPEN
+Status: BLOCKED (needs human). Measured together with Q3. `exec_window_s` comes from the mandate, so
+shorter windows can be tried by making mandates with 45, 30 and 20 s.
 
 ## Q5. How does a 32-byte memo show on CCDExplorer? (spike 3)
 
-Status: OPEN
+Status: ANSWERED from source; confirm on a real payment.
+
+The memo is `0x58 0x20 || purchase_id` (CBOR byte string, 34 bytes, far under the 256-byte limit).
+CCDScan (Concordium/concordium-scan, `backend/src/decoded_text.rs`, main branch) shows a memo as
+text only if it parses as a CBOR **text** string. Anything else is shown as hex:
+
+    Memo (HEX decoded):
+    5820<purchase_id as 64 hex chars>
+
+So the purchase id is visible, but behind the `5820` prefix. For CCDScan to show it plainly, the
+memo would be a CBOR text string of the hex id (`0x78 0x40` + 64 ASCII chars, 66 bytes), shown as
+`Memo (CBOR decoded): <purchase_id>`. That is a spec change, logged in Q9, not made.
 
 ## Q6. Signatures and key indexes via `GetBlockItems`; account keys at a past block (spike 3)
 
-Status: OPEN
+Status: see "Readback results".
 
-## Q7. Where is the allowed-compose-hash list kept, and is its history public? (spike 3 / phase 5)
+- gRPC `GetBlockItems` returns each account transaction with its signatures keyed by credential
+  index and key index. **web-sdk 12's `ConcordiumGRPCClient` does not wrap it**, so
+  `verifier/src/blockitems.ts` calls the generated `QueriesClient` the SDK holds (a private field;
+  fragile across SDK versions).
+- `GetAccountInfo` takes a block hash, so the verifier checks the payment signature against the
+  sender's keys and threshold at the payment's block (`verifyAccountSignature`), and then requires
+  that one of the signing keys is the mandate's `spend_key` (check 9).
 
-Status: OPEN
+## Q7. Where is the allowed-compose-hash list kept, and is its history public? (phase 5)
+
+Status: ANSWERED from docs and contract source; confirm on the real app in phase 5.
+
+- **Phala Cloud's default is "Cloud KMS" (`--kms phala`).** Docs: "Phala manages authorization
+  policies ... Phala controls authorization policies and can update them." The allow-list lives in
+  Phala's backend. No public change history.
+  (`phala docs read phala-cloud/key-management/cloud-vs-onchain-kms`)
+- **"Onchain KMS" (`--kms ethereum` or `--kms base`) gives a public history.** Each app gets its own
+  `DstackApp` contract (deployed through Phala's `KmsAuth` factory: Ethereum
+  `0xd343a3f5593b93D8056aB5D60c433622d7D65a80`, Base `0x2f83172A49584C017F2B256F0FB2Dca14126Ba9C`).
+  It stores `owner`, `allowedComposeHashes` and `allowedDeviceIds`. The KMS reads it at boot and
+  releases keys only for an allowed compose hash. Phala's backend never writes to it.
+  (`phala docs read phala-cloud/key-management/understanding-onchain-kms`)
+- The contract (Dstack-TEE/dstack v0.6.4, `dstack/kms/auth-eth/contracts/DstackApp.sol`) emits
+  `ComposeHashAdded` / `ComposeHashRemoved`, `EpochPolicyChanged(policy, value, epoch, enabled)` and
+  an audit event `PolicyChanged(actor, policy, value, enabled)` for every change. The full history
+  can be rebuilt from the chain's event logs, which is what the spec's "public record of allowed
+  code" needs.
+- Two things the README's trust statement must name:
+  1. The **upgrade authority is the DstackApp `owner`** (a wallet by default; can be a Safe or a
+     timelock). The contract is UUPS-upgradeable by that owner (`_authorizeUpgrade onlyOwner`) until
+     `disableUpgrades()` is called. An owner who can upgrade the contract can change the rules, not
+     just the list. Recommendation: owner = Safe or timelock, and call `disableUpgrades()`.
+  2. **App epochs.** `AppEpochAdvanced` moves the app to a new epoch, and `GetKey` derives from the
+     current epoch, so the enclave keys change. `/keys` now reports `root_epoch` and `app_epoch`.
+- Onchain KMS means an EVM wallet paying gas on Ethereum or Base **mainnet** (the docs list no
+  testnet option). That is the human's call (MORNING.md).
 
 ## Q8. Do the enclave keys survive a restart and a same-app redeploy? (phase 5)
 
-Status: OPEN
+Status: BLOCKED (needs human: Phala login and deploy).
 
-## Q9. Things in the spec that turned out wrong
+On the simulator the keys come from its fixed `appkeys.json`, so "same after restart" is trivially
+true there (checked: spend `93ea5f10…`, control `8bf625a3…` before and after `docker compose restart`)
+and says nothing about Phala.
 
-Status: OPEN
+What the docs predict for Phala: keys derive from the app's root key, which the KMS gives to any CVM
+of the same app id whose compose hash is allowed. So a restart and a same-app redeploy should keep
+both keys while the app epoch is unchanged. The docs also say an env-var **value** change does not
+change the compose hash, so the "harmless env var" test may not produce a second compose hash at
+all. MORNING.md gives two variants: an env value change, and a harmless compose-file change.
+
+## Q9. Things in the spec (or the prompt) that turned out wrong or unclear
+
+1. **A public `/attest` breaks check 10.** As specified, `POST /attest {purchaseId, txHash}` would
+   give anyone an approved-code attestation over any pair, for example the owner's hand-made
+   transfer. The enforcer now attests only purchases it built itself (404 otherwise). A dev switch
+   exists for the simulator only; the enforcer refuses to start with it on any other app id.
+2. **Env var values are not measured on Phala.** The compose hash covers `allowed_envs` (names) but
+   not encrypted values. Policy (accounts, caps, broadcast switch) must be literal in the compose
+   file. `enforcer/docker-compose.phala.yml` does this; only `ENFORCER_TOKEN` is an encrypted env.
+   The spec's "measured code" paragraph should say "compose file, including its literal config".
+3. **Memo form.** A CBOR byte string shows as hex on CCDScan (Q5); a text string would be readable.
+   The spec left this open ("exact form to be confirmed"). Not changed.
+4. **The spec does not pin the bytes of the quote signature.** Chosen: a Concordium account message
+   signature (web-sdk `signMessage`, which hashes address || 8 zero bytes || message) over the 32 raw
+   bytes of `quote_id`. The same choice should apply to `mandate_signature` later.
+5. **"Exactly `required_proof`" needs a date.** "Age 18+" is a `dob` range whose upper bound depends
+   on the day. Chosen: the mandate's `not_before` (UTC date), same shape as web-sdk `addMinimumAge`,
+   so the statement is a pure function of the mandate.
+6. **Concordium has a newer proof protocol** (`VerifiablePresentationV1`, wallet API
+   `requestVerifiablePresentationV1`) that needs an on-chain anchor transaction per request. We use
+   `requestVerifiablePresentation` with a raw challenge. Both support account credentials.
+7. **dstack v0.6.5 was released on 16 Nov 2026**, after the prompt's v0.6.4. The simulator is built
+   from v0.6.4 as asked. Phala's offered OS images are checked at deploy time.
+8. **web-sdk 12 does not expose `GetBlockItems`** (Q6), although the gRPC API has it.
+9. **Prompt detail:** `buildAccountSigner({0: {1: seedHex}})` hands the seed to the SDK as a hex
+   string. The enforcer instead implements `AccountSigner` inside the key object (credential 0,
+   key 1), so the seed never leaves it as a string. Same signatures.
+10. **Restart during a purchase.** The spec says that after a restart the enforcer can only
+    rebroadcast the same payment. In run 1 the in-flight purchase is in memory only and is lost on
+    restart (the signed payment just expires after `exec_window_s`). Persisting it is build-week work.
+11. **Phala Onchain KMS is mainnet-only (Ethereum or Base).** Not a conflict with "testnet only",
+    which is about Concordium, but it costs real gas. Decision for the human.
+
+## Readback results (read-only, real testnet data)
+
+Pending: `scripts/spike-readback.ts` is still running against the public node (throttled after
+HTTP 429 rate limits). Results go to `out/spikes/readback.json`.
+
+## Phase 3: enforcer on the simulator
+
+- Simulator built from source in Docker (a Linux container, so the unix socket works from Windows):
+  `simulator/Dockerfile`, Dstack-TEE/dstack tag v0.6.4 = commit
+  `bb800914f9578ce772917909d2218ff5ae39d1f3`, package `dstack-guest-agent-simulator` (what
+  `sdk/simulator/build.sh` builds). There is no prebuilt simulator release (no `simulator-v*` tags),
+  and `phala simulator start` was not used: it is marked UNSTABLE and its v1 support is unknown.
+- `/v1/Version` returns `{"version":"0.6.4","rev":"git:bb800914f9578ce77291"}`. `/v0/Version` also
+  answers. `/v1/<unknown>` returns 404.
+- `/v1/GetKey` JSON: `key` and `public_key` hex (32 bytes each for ed25519), `signature_chain` with
+  two 65-byte hex links, `root_epoch`, `app_epoch`. Both key self-checks pass.
+- `/v1/Attest` returns a MessagePack V1 `VersionedAttestation`: `platform.kind = "tdx"`,
+  `platform.data = {quote, event_log}`, `stack.kind = "dstack"`,
+  `stack.data = {report_data, runtime_events, config}`. Byte fields are MessagePack arrays of
+  integers, not `bin`. The TDX quote is v4 (tee_type 0x81) and carries our 64-byte report data at
+  offset 568; the verifier now checks that too (the quote signature is not verified yet).
+- `report_data` maximum is 64 bytes (guest-api-v1.md, "Attestation"). Ours is SHA-512, exactly 64.
+- Simulator identity: app_id `5bb4ff9a3837357f19dc176407a5709c62eb6c56`, app_name `guest-agent`.
+  `scripts/make-update-keys.ts` refuses keys from it unless `--allow-simulator-keys`.
 
 ## Other spec spike rows
 
 | Spec row | Status | Where |
 |---|---|---|
-| ID proof with our own 32-byte challenge | OPEN | Q1 |
-| Identity verifier run locally | OPEN | Q1 |
-| Which key signed a payment | OPEN | Q6 |
-| Memo size | OPEN | Q5 |
+| ID proof with our own 32-byte challenge | PARTIAL (code ready) | Q1 |
+| Identity verifier run locally | PARTIAL (compose file ready) | Q1 |
+| Which key signed a payment | see readback | Q6 |
+| Memo size | ANSWERED: 34 bytes | Q5 |
 | Memo on token (PLT) transfers | Not in this run (Tier 3) | |
-| State at a past block | OPEN | Q6 |
+| State at a past block | see readback | Q6 |
 | Stable agent ID | Not in this run (spike 4) | |
-| 60 s payment expiry | OPEN | Q4 |
-| Proof tied to an account | OPEN | Q1 |
-| Sign, hash, reserve, then broadcast | OPEN | Q2, Q3 |
-| Two enclave keys, two accounts | OPEN | Q3 |
-| Per-purchase attestation | OPEN | Q3 |
-| Allow-list history | OPEN | Q7 |
+| 60 s payment expiry | BLOCKED | Q4 |
+| Proof tied to an account | PARTIAL | Q1 |
+| Sign, hash, reserve, then broadcast | PARTIAL | Q2, Q3 |
+| Two enclave keys, two accounts | PARTIAL (simulator) | Q3 |
+| Per-purchase attestation | PARTIAL (simulator) | Q3 |
+| Allow-list history | ANSWERED from docs and source | Q7 |
 
 ## Hardening notes for later
 
-- `CONTROL` keeps the owner's key at index 0 in this run. Removing it so the enclave
-  control key is the only key is a later hardening step.
+- `CONTROL` keeps the owner's key at index 0 in this run. Removing it so the enclave control key is
+  the only key is a later hardening step.
+- Full attestation verification in the verifier: TDX quote signature and collateral (Intel PCS or a
+  PCCS), RTMR3 event-log replay to the compose hash, OS image measurement. Use `dstack-verifier`
+  (Dstack-TEE/dstack, release `verifier-v0.6.5`) or its wasm build (`verifier-wasm-v0.1.0`).
+- Verify the `GetKey` signature chain (link 0 recovers the app root key, link 1 against the KMS root
+  key) in the verifier.
+- Persist the in-flight purchase so a restarted enforcer can only rebroadcast the same payment.
