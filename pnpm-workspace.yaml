@@ -1,0 +1,9 @@
+packages:
+  - packages/*
+  - enforcer
+  - verifier
+  - web/proof-test
+  - scripts
+allowBuilds:
+  esbuild: true
+  protobufjs: false
