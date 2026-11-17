@@ -45,8 +45,8 @@ export function bearerOk(header: string | undefined, token: string | undefined):
 
 export function publicKeysView(d: AppDeps) {
   return {
-    spend: { domain: d.keys.spend.domain, algorithm: 'ed25519', public_key: d.keys.spend.publicKeyHex, signature_chain: d.keys.spend.signatureChainHex },
-    control: { domain: d.keys.control.domain, algorithm: 'ed25519', public_key: d.keys.control.publicKeyHex, signature_chain: d.keys.control.signatureChainHex },
+    spend: { algorithm: 'ed25519', ...d.keys.spend.toJSON() },
+    control: { algorithm: 'ed25519', ...d.keys.control.toJSON() },
     app_id: d.info.app_id,
     app_name: d.info.app_name,
     compose_hash: d.info.compose_hash,

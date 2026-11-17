@@ -1,0 +1,27 @@
+# Phala Cloud deployment (dstack OS 0.6.3+). Every image is pinned by digest.
+#
+# IMPORTANT: everything that is policy is written literally here, NOT passed as an encrypted env var.
+# On Phala, changing an encrypted env var's VALUE does not change the compose hash (docs.phala.com,
+# "What Triggers a New Compose Hash"), so a value set that way is not covered by the attestation.
+# Only ENFORCER_TOKEN (an access secret, not policy) comes from the encrypted env.
+#
+# Fill the three account addresses and the image digest with scripts/render-phala-compose.ts.
+services:
+  enforcer:
+    image: __ENFORCER_IMAGE__@__ENFORCER_DIGEST__
+    restart: unless-stopped
+    environment:
+      DSTACK_SOCKET: /var/run/dstack.sock
+      ENFORCER_TOKEN: ${ENFORCER_TOKEN}
+      ENFORCER_ALLOW_BROADCAST: "1"
+      MANDATE_SPENDING: __SPENDING__
+      MANDATE_CONTROL: __CONTROL__
+      MANDATE_SHOP: __SHOP__
+      CONCORDIUM_NODE: grpc.testnet.concordium.com:20000
+      PORT: "8000"
+    volumes:
+      # Only this container mounts the guest-agent socket (GetKey hands out key material).
+      - /var/run/dstack.sock:/var/run/dstack.sock
+    user: "0"
+    ports:
+      - "8000:8000"

@@ -18,7 +18,14 @@ export class EnclaveKey {
   readonly #seed: Uint8Array;
   readonly publicKeyHex: string;
 
-  private constructor(readonly domain: string, seed: Uint8Array, publicKeyHex: string, readonly signatureChainHex: string[]) {
+  private constructor(
+    readonly domain: string,
+    seed: Uint8Array,
+    publicKeyHex: string,
+    readonly signatureChainHex: string[],
+    readonly rootEpoch: number,
+    readonly appEpoch: number,
+  ) {
     this.#seed = seed;
     this.publicKeyHex = publicKeyHex;
   }
@@ -35,7 +42,9 @@ export class EnclaveKey {
       r.key.fill(0);
       throw new KeySelfCheckError(`${domain}: public key recomputed from the seed does not match GetKey.public_key; refusing to start`);
     }
-    return new EnclaveKey(domain, Uint8Array.from(r.key), claimed, r.signature_chain.map((l) => Buffer.from(l).toString('hex')));
+    const key = new EnclaveKey(domain, Uint8Array.from(r.key), claimed, r.signature_chain.map((l) => Buffer.from(l).toString('hex')), r.root_epoch, r.app_epoch);
+    r.key.fill(0);
+    return key;
   }
 
   /**
@@ -62,7 +71,7 @@ export class EnclaveKey {
   }
 
   toJSON() {
-    return { domain: this.domain, public_key: this.publicKeyHex, signature_chain: this.signatureChainHex };
+    return { domain: this.domain, public_key: this.publicKeyHex, signature_chain: this.signatureChainHex, root_epoch: this.rootEpoch, app_epoch: this.appEpoch };
   }
 
   [Symbol.for('nodejs.util.inspect.custom')]() {

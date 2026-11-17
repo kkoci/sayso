@@ -21,6 +21,12 @@ async function main() {
   const keys = await deriveKeys(dstack);
   const ledger = new InMemoryLedger();
   const devAttestAny = process.env.ENFORCER_DEV_ATTEST_ANY === '1';
+  // The dev /attest switch is for the local simulator only (sdk/simulator app id). Refuse it anywhere else.
+  const SIMULATOR_APP_ID = '5bb4ff9a3837357f19dc176407a5709c62eb6c56';
+  if (devAttestAny && info.app_id !== SIMULATOR_APP_ID) {
+    console.error('FATAL: ENFORCER_DEV_ATTEST_ANY=1 is only allowed on the dstack simulator');
+    process.exit(4);
+  }
   const app = createApp({
     dstack,
     keys,
