@@ -205,12 +205,12 @@ all. MORNING.md gives two variants: an env value change, and a harmless compose-
 10. **Restart during a purchase.** The spec says that after a restart the enforcer can only
     rebroadcast the same payment. In run 1 the in-flight purchase is in memory only and is lost on
     restart (the signed payment just expires after `exec_window_s`). Persisting it is build-week work.
-12. **web-sdk 12.0.2's transaction hash is wrong** (no block-item kind byte; Q2). Fixed in the
+11. **web-sdk 12.0.2's transaction hash is wrong** (no block-item kind byte; Q2). Fixed in the
     enforcer; worth reporting upstream to Concordium/concordium-node-sdk-js.
-13. **Sponsored transactions** (node 10, `accountTransactionV1`) exist on testnet now. The spec's
+12. **Sponsored transactions** (node 10, `accountTransactionV1`) exist on testnet now. The spec's
     payment is a plain v0 transfer, and the verifier rejects anything else. If sponsored payments
     are ever wanted, the hash, signature and check-9 rules differ.
-11. **Phala Onchain KMS is mainnet-only (Ethereum or Base).** Not a conflict with "testnet only",
+13. **Phala Onchain KMS is mainnet-only (Ethereum or Base).** Not a conflict with "testnet only",
     which is about Concordium, but it costs real gas. Decision for the human.
 
 ## Readback results (read-only, real testnet data)
@@ -239,9 +239,7 @@ two RegisterData senders used about 1 hour. Nothing yet on how short an expiry s
 The memo transfer above carries the memo `3562…3730` (32 ASCII hex characters, not CBOR), so other
 apps also put raw strings in memos. CCDScan will show it as hex, like ours (Q5).
 
-Links (CCDScan testnet):
-- https://testnet.ccdscan.io/?dentity=transaction&dhash=647884db5f0e154f516f278fb88d03eeaae574a41697bf9f7a43e146038f4fd8
-- https://testnet.ccdscan.io/?dentity=transaction&dhash=49064215495465ff40f07462828e70defbefd1f5c5a1e66f54b7c3eaa6b60624
+To look any of these up by hand, paste the hash into the search box on https://testnet.ccdscan.io.
 
 ## Phase 3: enforcer on the simulator
 
