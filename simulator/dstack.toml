@@ -1,0 +1,35 @@
+# Copy of dstack/guest-agent-simulator/dstack.toml at v0.6.4, with socket paths moved so the
+# internal socket (/v1 GetKey, Attest) lives on a volume only the enforcer mounts.
+[default]
+workers = 8
+max_blocking = 64
+ident = "dstack Simulator"
+temp_dir = "/tmp"
+keep_alive = 10
+log_level = "info"
+
+[default.core]
+keys_file = "appkeys.json"
+compose_file = "app-compose.json"
+sys_config_file = "sys-config.json"
+data_disks = ["/"]
+
+[default.core.simulator]
+attestation_file = "attestation.bin"
+patch_report_data = true
+
+[internal-v0]
+address = "unix:/var/run/dstack/tappd.sock"
+reuse = true
+
+[internal]
+address = "unix:/var/run/dstack/dstack.sock"
+reuse = true
+
+[external]
+address = "unix:/tmp/external.sock"
+reuse = true
+
+[guest-api]
+address = "unix:/tmp/guest.sock"
+reuse = true

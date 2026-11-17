@@ -1,0 +1,222 @@
+import { readFileSync } from 'node:fs';
+import * as ed from '@noble/ed25519';
+import { describe, expect, it } from 'vitest';
+import {
+  AccountAddress, AccountTransactionV0, buildBasicAccountSigner, signMessage, verifyAccountSignature,
+  type AccountInfo,
+} from '@concordium/web-sdk';
+import { decodePurchaseMemo, hexToBytes, mandateId, quoteId, reportData, toHex, type Mandate, type Quote } from '@mandate/receipt';
+import { AgentTooOldError, DstackV1, type DstackTransport } from '../src/dstack.js';
+import { CONTROL_DOMAIN, KeySelfCheckError, SPEND_DOMAIN, deriveKeys } from '../src/keys.js';
+import { createApp } from '../src/server.js';
+import { InMemoryLedger, registerPurchaseRoute, type PurchaseChain } from '../src/purchase.js';
+
+const SEEDS: Record<string, string> = {
+  [SPEND_DOMAIN]: '11'.repeat(32),
+  [CONTROL_DOMAIN]: '22'.repeat(32),
+};
+const SHOP_KEY = '33'.repeat(32);
+const TOKEN = 'test-token-0123456789';
+const COMPOSE_HASH = 'cc'.repeat(32);
+
+const ACCOUNTS = {
+  principal: '35G83kEaPTNk9DkdkbXtGyRiBvZpxAbqgYSzdLMfJLkKwHU7TE',
+  spending: '3Cn4s3SJMEXMTroMva4pEM5WGER1CVKtj1nk6ypKwg7AJV6JqA',
+  control: '3LJ1gLe2K1fxnVr66YbkBijJLYGBSp3wmV8VadGzb1TzcXNtAV',
+  shop: '3ToxVdqkGnpa78tpGX8g96P6Qr7Mh8mzoxUF4GjfELppvEgeDe',
+};
+
+async function pub(seedHex: string) {
+  return toHex(await ed.getPublicKeyAsync(hexToBytes(seedHex)));
+}
+
+function fakeTransport(opts: { lie?: boolean; old?: boolean } = {}): DstackTransport & { attested: string[] } {
+  const attested: string[] = [];
+  return {
+    attested,
+    async post(path, body) {
+      const b = body as Record<string, string>;
+      if (opts.old) return { status: 404, body: '<html>404 Not Found</html>' };
+      switch (path) {
+        case '/v1/Version':
+          return { status: 200, body: JSON.stringify({ version: '0.6.4-test', rev: 'abc' }) };
+        case '/v1/Info':
+          return { status: 200, body: JSON.stringify({ app_id: 'aa'.repeat(20), app_name: 'mandate-enforcer', compose_hash: COMPOSE_HASH, os_image_hash: 'dd'.repeat(32), instance_id: '', device_id: '', mr_aggregated: 'ee'.repeat(32), app_compose: '{}', vm_config: '{}', key_provider_info: '', cloud_vendor: '', cloud_product: '' }) };
+        case '/v1/GetKey': {
+          const seed = SEEDS[b.domain!]!;
+          const pk = opts.lie ? await pub('44'.repeat(32)) : await pub(seed);
+          return { status: 200, body: JSON.stringify({ key: seed, public_key: pk, signature_chain: ['01'.repeat(65), '02'.repeat(65)], root_epoch: 0, app_epoch: 0 }) };
+        }
+        case '/v1/Attest':
+          attested.push(b.report_data!);
+          return { status: 200, body: JSON.stringify({ attestation: 'ab' + b.report_data }) };
+        default:
+          return { status: 404, body: JSON.stringify({ error: `Service not found: ${path}` }) };
+      }
+    },
+  };
+}
+
+/** Minimal AccountInfo for signature checks: credential 0 with the given ed25519 keys and threshold. */
+function fakeAccountInfo(address: string, keys: Record<number, string>, threshold = 1): AccountInfo {
+  return {
+    accountAddress: AccountAddress.fromBase58(address),
+    accountThreshold: 1,
+    accountCredentials: {
+      0: { v: 0, value: { type: 'normal', contents: { credentialPublicKeys: { threshold, keys: Object.fromEntries(Object.entries(keys).map(([i, k]) => [i, { schemeId: 'Ed25519', verifyKey: k }])) } } } },
+    },
+  } as unknown as AccountInfo;
+}
+
+async function setup(chainOver: Partial<PurchaseChain> = {}) {
+  const transport = fakeTransport();
+  const dstack = new DstackV1(transport);
+  const keys = await deriveKeys(dstack);
+  const ledger = new InMemoryLedger();
+  const shopPub = await pub(SHOP_KEY);
+  const chain: PurchaseChain = {
+    accountInfo: async (a) => fakeAccountInfo(a, { 0: shopPub }),
+    nextNonce: async () => ({ nonce: 7n, allFinal: true }),
+    broadcaster: { isEnabled: false, send: async () => { throw new Error('must not send in tests'); }, waitFinalized: async () => { throw new Error('no'); } },
+    indexInBlock: async () => 0,
+    ...chainOver,
+  };
+  const deps = { dstack, keys, info: await dstack.info(), version: await dstack.version(), ledger, token: TOKEN };
+  const app = createApp({ ...deps, extend: (a, d) => registerPurchaseRoute(a, d, chain) });
+  return { app, keys, ledger, transport, deps };
+}
+
+function fixtures(spendKey: string) {
+  const mandate = JSON.parse(readFileSync(new URL('../../fixtures/mandate.example.json', import.meta.url), 'utf8')) as Mandate;
+  const now = Math.floor(Date.now() / 1000);
+  const iso = (s: number) => new Date(s * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  Object.assign(mandate, { not_before: iso(now - 3600), expiry: iso(now + 86400) });
+  mandate.enforcer = { ...mandate.enforcer, spend_key: spendKey, allowed_code: [COMPOSE_HASH] };
+  const mid = mandateId(mandate);
+  const quote: Quote = {
+    v: 1, mandate_id: mid, merchant: ACCOUNTS.shop, pay_to: ACCOUNTS.shop, item: 'Test wine', category: 'wine',
+    token: { kind: 'CCD', id: 'CCD', decimals: 6 }, amount: '500000', issued_at: iso(now - 10), expiry: iso(now + 300),
+    quote_nonce: '0f'.repeat(16),
+  };
+  return { mandate, quote };
+}
+
+async function signQuote(q: Quote) {
+  return signMessage(AccountAddress.fromBase58(ACCOUNTS.shop), hexToBytes(quoteId(q)), buildBasicAccountSigner(SHOP_KEY));
+}
+
+describe('dstack v1 client', () => {
+  it('detects an agent without /v1', async () => {
+    await expect(new DstackV1(fakeTransport({ old: true })).version()).rejects.toBeInstanceOf(AgentTooOldError);
+  });
+
+  it('refuses to start when the returned public key does not match the seed', async () => {
+    await expect(deriveKeys(new DstackV1(fakeTransport({ lie: true })))).rejects.toBeInstanceOf(KeySelfCheckError);
+  });
+
+  it('derives two different keys and never serialises a seed', async () => {
+    const { keys } = await setup();
+    expect(keys.spend.publicKeyHex).toBe(await pub(SEEDS[SPEND_DOMAIN]!));
+    const dump = JSON.stringify(keys) + String(keys.spend) + JSON.stringify({ ...keys.spend });
+    for (const s of Object.values(SEEDS)) expect(dump).not.toContain(s);
+  });
+});
+
+describe('routes', () => {
+  it('/attest refuses purchases the enforcer did not build', async () => {
+    const { app } = await setup();
+    const r = await app.request('/attest', { method: 'POST', body: JSON.stringify({ purchaseId: '01'.repeat(32), txHash: '02'.repeat(32) }) });
+    expect(r.status).toBe(404);
+  });
+
+  it('/spike/purchase needs the bearer token', async () => {
+    const { app } = await setup();
+    const r = await app.request('/spike/purchase?dry_run=1', { method: 'POST', body: '{}' });
+    expect(r.status).toBe(401);
+  });
+
+  it('dry run builds a payment signed by the spend key at index 1, with the memo and a reservation commitment', async () => {
+    process.env.MANDATE_SPENDING = ACCOUNTS.spending;
+    process.env.MANDATE_CONTROL = ACCOUNTS.control;
+    process.env.MANDATE_SHOP = ACCOUNTS.shop;
+    const { app, keys, ledger, transport } = await setup();
+    const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+    const quoteSignature = await signQuote(quote);
+    const r = await app.request('/spike/purchase?dry_run=1', {
+      method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ mandate, quote, quoteSignature }),
+    });
+    const body = (await r.json()) as { purchase_id: string; payment: { tx_hash: string; memo_hex: string }; reservation: { data_hex: string } };
+    expect(r.status, JSON.stringify(body)).toBe(200);
+    expect(decodePurchaseMemo(hexToBytes(body.payment.memo_hex))).toBe(body.purchase_id);
+    expect(body.reservation.data_hex).toBe(body.purchase_id + body.payment.tx_hash);
+    expect(ledger.has(body.purchase_id, body.payment.tx_hash)).toBe(true);
+
+    // Now /attest works for this purchase, and report data is reportData(pid, tx, spendKey).
+    const a = await app.request('/attest', { method: 'POST', body: JSON.stringify({ purchaseId: body.purchase_id, txHash: body.payment.tx_hash }) });
+    expect(a.status).toBe(200);
+    expect(transport.attested.at(-1)).toBe(toHex(reportData(body.purchase_id, body.payment.tx_hash, keys.spend.publicKeyHex)));
+  });
+
+  it('rejects a quote signed by a key that is not on the shop account', async () => {
+    const { app, keys } = await setup({ accountInfo: async (a) => fakeAccountInfo(a, { 0: await pub('55'.repeat(32)) }) });
+    const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+    const r = await app.request('/spike/purchase?dry_run=1', {
+      method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ mandate, quote, quoteSignature: await signQuote(quote) }),
+    });
+    expect(r.status).toBe(403);
+  });
+
+  it('enforces the run-1 caps and the one-in-flight rule', async () => {
+    const { app, keys } = await setup({ nextNonce: async () => ({ nonce: 1n, allFinal: false }) });
+    const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+    const big = { ...quote, amount: '1000001' };
+    const post = async (q: Quote) => app.request('/spike/purchase?dry_run=1', {
+      method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ mandate, quote: q, quoteSignature: await signQuote(q) }),
+    });
+    expect((await post(big)).status).toBe(422);
+    expect((await post(quote)).status).toBe(409);
+  });
+
+  it('no route response ever contains either seed', async () => {
+    const { app, keys } = await setup();
+    const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+    const quoteSignature = await signQuote(quote);
+    const auth = { authorization: `Bearer ${TOKEN}` };
+    const bodies: string[] = [];
+    const reqs: [string, RequestInit][] = [
+      ['/health', {}], ['/keys', {}], ['/nope', {}],
+      ['/attest', { method: 'POST', body: '{"purchaseId":"zz"}' }],
+      ['/spike/purchase?dry_run=1', { method: 'POST', headers: auth, body: JSON.stringify({ mandate, quote, quoteSignature }) }],
+      ['/spike/purchase', { method: 'POST', headers: auth, body: JSON.stringify({ mandate, quote, quoteSignature }) }],
+      ['/spike/purchase', { method: 'POST', headers: auth, body: 'not json' }],
+    ];
+    for (const [p, init] of reqs) {
+      const r = await app.request(p, init);
+      bodies.push(JSON.stringify([...r.headers]) + (await r.text()));
+    }
+    const all = bodies.join('\n');
+    for (const s of Object.values(SEEDS)) {
+      for (const enc of [s, s.toUpperCase(), Buffer.from(s, 'hex').toString('base64'), Buffer.from(s, 'hex').toString('base64url')]) {
+        expect(all).not.toContain(enc);
+      }
+    }
+    expect(all).toContain(keys.spend.publicKeyHex);
+  });
+});
+
+describe('payment signature', () => {
+  it('verifies against SPENDING keys {0: owner, 1: enclave} with threshold 1, signed at key index 1', async () => {
+    const { buildPayment } = await import('../src/concordium.js');
+    const { keys } = await setup();
+    const tx = await buildPayment({
+      sender: ACCOUNTS.spending, to: ACCOUNTS.shop, microCcd: 1n, memo: new Uint8Array(34), nonce: 1n,
+      expiry: Math.floor(Date.now() / 1000) + 60, signer: keys.spend.accountSignerInternal(1),
+    });
+    if (tx.finalized.version !== 0) throw new Error('expected v0');
+    expect(Object.keys(tx.finalized.signature[0]!)).toEqual(['1']);
+    const info = fakeAccountInfo(ACCOUNTS.spending, { 0: await pub('66'.repeat(32)), 1: keys.spend.publicKeyHex });
+    const digest = AccountTransactionV0.signDigest(tx.finalized);
+    expect(await verifyAccountSignature(digest, tx.finalized.signature, info)).toBe(true);
+    expect(toHex(AccountTransactionV0.getAccountTransactionHash(tx.finalized))).toBe(tx.hash);
+  });
+});
