@@ -55,14 +55,26 @@ resolved to none).
 
 ## Q2. Does the locally computed transaction hash equal the on-chain hash? (spike 3)
 
-Status: PARTIAL. Hashing checked against real chain data (see "Readback results"); the
-enforcer-built payment itself needs a broadcast (MORNING.md).
+Status: PARTIAL. The hash **rule** is now confirmed against real testnet transactions. The
+enforcer-built payment itself still needs a broadcast (MORNING.md).
 
-- The enforcer builds the payment with web-sdk 12's `Transaction` API, signs it, and computes
-  `Transaction.getAccountTransactionHash` **before** anything is sent (`enforcer/src/concordium.ts`).
-  `Broadcaster.send` stops if the hash the node returns differs from the local one.
-- Unit test: an enforcer-built payment hashes the same under `AccountTransactionV0.getAccountTransactionHash`,
-  and its signature verifies against keys `{0: owner, 1: enclave}`, threshold 1.
+**Finding: web-sdk 12.0.2 computes the wrong transaction hash.** The node's hash is
+`SHA-256(0x00 || signatures || header || payload)`, where `0x00` is the block-item kind byte.
+`Transaction.getAccountTransactionHash` / `AccountTransactionV0.getAccountTransactionHash` in web-sdk
+12.0.2 hash `signatures || header || payload` **without** the kind byte. They did not match the
+node on any of the 7 transactions checked (see "Readback results"). The hand serialisation in
+`verifier/src/blockitems.ts` matched on all 7.
+
+The enforcer used the SDK function for "compute the hash before sending". That would have committed
+the wrong `tx_hash` in the reservation, and every receipt would fail check 8. Fixed:
+`chainTxHash()` in `enforcer/src/concordium.ts` = SHA-256 of `Transaction.serializeBlockItem(tx)`.
+Regression test `verifier/test/txhash.test.ts` pins it to real testnet transaction
+`a4c7bc6af7d8066f6fbabda8a9dcd6e851b96e7a7f291143717c4ecd35cff30a` (block `1e0570221e01…`):
+the hand serialisation and `serializeBlockItem` both give the node's hash; the SDK function does not.
+`Broadcaster.send` still stops if the node returns a different hash from the local one.
+
+Still to see live: that the hash of a payment the enforcer builds, computed before sending, is the
+hash the node returns (STOP 4).
 
 ## Q3. Does a payment signed before the reservation still land after it? Timings (spike 3)
 
@@ -99,8 +111,19 @@ memo would be a CBOR text string of the hex id (`0x78 0x40` + 64 ASCII chars, 66
 
 ## Q6. Signatures and key indexes via `GetBlockItems`; account keys at a past block (spike 3)
 
-Status: see "Readback results".
+Status: ANSWERED (read-only, real testnet data; see "Readback results").
 
+- Yes: signatures come back keyed by credential index and key index, e.g. `{"0":["0","1"]}` for a
+  transfer from a 2-of-3 account (keys 0, 1, 2 on credential 0, threshold 2), and every signature
+  checked verified against the sender's keys and threshold **read at that transaction's block**.
+- Yes: account state at a past block works on the public node. Read a sender's account at height
+  49,616,294 (18 Oct 2026, one month back) and the account list at height 10 (13 Jun 2022). The
+  public node is not pruned.
+- The public node (10.0.11) returns payloads as `rawPayload` bytes, not parsed variants, so the
+  reader decodes transfer (tag 3), transfer with memo (22) and RegisterData (21) itself.
+- Sponsored transactions (node 10's `accountTransactionV1`) are a separate block-item kind. Two of the
+  memo transfers CCDScan listed were of that kind. The verifier only accepts v0 payments, which is
+  what the enforcer builds.
 - gRPC `GetBlockItems` returns each account transaction with its signatures keyed by credential
   index and key index. **web-sdk 12's `ConcordiumGRPCClient` does not wrap it**, so
   `verifier/src/blockitems.ts` calls the generated `QueriesClient` the SDK holds (a private field;
@@ -182,13 +205,43 @@ all. MORNING.md gives two variants: an env value change, and a harmless compose-
 10. **Restart during a purchase.** The spec says that after a restart the enforcer can only
     rebroadcast the same payment. In run 1 the in-flight purchase is in memory only and is lost on
     restart (the signed payment just expires after `exec_window_s`). Persisting it is build-week work.
+12. **web-sdk 12.0.2's transaction hash is wrong** (no block-item kind byte; Q2). Fixed in the
+    enforcer; worth reporting upstream to Concordium/concordium-node-sdk-js.
+13. **Sponsored transactions** (node 10, `accountTransactionV1`) exist on testnet now. The spec's
+    payment is a plain v0 transfer, and the verifier rejects anything else. If sponsored payments
+    are ever wanted, the hash, signature and check-9 rules differ.
 11. **Phala Onchain KMS is mainnet-only (Ethereum or Base).** Not a conflict with "testnet only",
     which is about Concordium, but it costs real gas. Decision for the human.
 
 ## Readback results (read-only, real testnet data)
 
-Pending: `scripts/spike-readback.ts` is still running against the public node (throttled after
-HTTP 429 rate limits). Results go to `out/spikes/readback.json`.
+`scripts/spike-readback.ts`, run 17 Nov 2026 ~04:55 UTC against `grpc.testnet.concordium.com:20000`
+(node 10.0.11). CCDScan's public API (`api-ccdscan.testnet.concordium.com/api/graphql`) was used only to
+find recent transaction hashes; every fact below was read from the node. Full output:
+`out/spikes/readback.json` (git-ignored). Scanning blocks blindly instead hit HTTP 429 rate limits.
+
+| Kind | Tx hash | Height | Local hash = node | web-sdk hash = node | Signed with | Sender keys at block | Sig verifies at block |
+|---|---|---|---|---|---|---|---|
+| RegisterData | `fcc2f4957bdf187db1a6aee1a36b90593daa835b2e87df0945b0dc91f9c4ceeb` | 50916347 | yes | no | 0:0 | 0:{0}, t=1 | yes |
+| RegisterData | `904a7550899b55cac3408f1904c5c15e11875aedc6d3e63e497b01225b52044e` | 50916344 | yes | no | 0:0 | 0:{0}, t=1 | yes |
+| RegisterData | `3c14744e69bb0396887007bc77861ed615abfa2db1b8387eb1874d68b37579d5` | 50916341 | yes | no | 0:0 | 0:{0}, t=1 | yes |
+| Transfer | `d4f73d90197b4e14b36607a6562e6fe1a2a13c1ee1c81cd3263e3397ee426a83` | 50915038 | yes | no | 0:0 | 0:{0}, t=1 | yes |
+| Transfer | `49064215495465ff40f07462828e70defbefd1f5c5a1e66f54b7c3eaa6b60624` | 50903570 | yes | no | 0:0, 0:1 | 0:{0,1,2}, t=2 | yes |
+| Transfer with memo | `647884db5f0e154f516f278fb88d03eeaae574a41697bf9f7a43e146038f4fd8` | 50903434 | yes | no | 0:0 | 0:{0}, t=1 | yes |
+| Transfer | `bea44b4817dd15393aecf1203f56ff37fe01b8b69c32d3e25b9faf62bb36e31d` | 50901726 | yes | no | 0:0, 0:1 | 0:{0,1,2}, t=2 | yes |
+
+Plus `a4c7bc6af7d8066f6fbabda8a9dcd6e851b96e7a7f291143717c4ecd35cff30a` (RegisterData), kept as the
+regression fixture.
+
+Expiry seen on these transactions: wallets set expiry about 5 minutes after inclusion (294 to 298 s);
+two RegisterData senders used about 1 hour. Nothing yet on how short an expiry still lands (Q4).
+
+The memo transfer above carries the memo `3562…3730` (32 ASCII hex characters, not CBOR), so other
+apps also put raw strings in memos. CCDScan will show it as hex, like ours (Q5).
+
+Links (CCDScan testnet):
+- https://testnet.ccdscan.io/?dentity=transaction&dhash=647884db5f0e154f516f278fb88d03eeaae574a41697bf9f7a43e146038f4fd8
+- https://testnet.ccdscan.io/?dentity=transaction&dhash=49064215495465ff40f07462828e70defbefd1f5c5a1e66f54b7c3eaa6b60624
 
 ## Phase 3: enforcer on the simulator
 
@@ -216,10 +269,10 @@ HTTP 429 rate limits). Results go to `out/spikes/readback.json`.
 |---|---|---|
 | ID proof with our own 32-byte challenge | PARTIAL (code ready) | Q1 |
 | Identity verifier run locally | PARTIAL (compose file ready) | Q1 |
-| Which key signed a payment | see readback | Q6 |
+| Which key signed a payment | ANSWERED | Q6 |
 | Memo size | ANSWERED: 34 bytes | Q5 |
 | Memo on token (PLT) transfers | Not in this run (Tier 3) | |
-| State at a past block | see readback | Q6 |
+| State at a past block | ANSWERED: public node keeps full history | Q6 |
 | Stable agent ID | Not in this run (spike 4) | |
 | 60 s payment expiry | BLOCKED | Q4 |
 | Proof tied to an account | PARTIAL | Q1 |

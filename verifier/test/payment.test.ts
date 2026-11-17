@@ -1,4 +1,5 @@
 // check-payment on a fake chain built from real ed25519 signatures and real web-sdk transactions.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as ed from '@noble/ed25519';
 import { encode } from '@msgpack/msgpack';
@@ -37,7 +38,8 @@ function info(address: string, keys: Record<number, string>): AccountInfo {
 async function toChainTx(signable: Transaction.Signable, signer: AccountSigner, index: number, payload: ChainPayload): Promise<ChainTx> {
   const f = await Transaction.signAndFinalize(signable, signer);
   if (f.version !== 0) throw new Error('v0 expected');
-  const hash = toHex(AccountTransactionV0.getAccountTransactionHash(f));
+  // Chain hash: SHA-256 over the serialized block item (kind byte included).
+  const hash = createHash("sha256").update(Transaction.serializeBlockItem(f)).digest("hex");
   return {
     index, hashFromNode: hash, hashLocal: hash, sender: AccountAddress.toBase58(f.header.sender), nonce: f.header.nonce.value,
     energy: f.header.energyAmount.value, expiry: f.header.expiry.expiryEpochSeconds, signature: f.signature,

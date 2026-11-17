@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as ed from '@noble/ed25519';
 import { describe, expect, it } from 'vitest';
@@ -217,6 +218,9 @@ describe('payment signature', () => {
     const info = fakeAccountInfo(ACCOUNTS.spending, { 0: await pub('66'.repeat(32)), 1: keys.spend.publicKeyHex });
     const digest = AccountTransactionV0.signDigest(tx.finalized);
     expect(await verifyAccountSignature(digest, tx.finalized.signature, info)).toBe(true);
-    expect(toHex(AccountTransactionV0.getAccountTransactionHash(tx.finalized))).toBe(tx.hash);
+    // Chain hash = SHA-256(0x00 kind || signatures || header || payload). web-sdk 12.0.2 omits the kind byte.
+    const withKind = createHash("sha256").update(Buffer.concat([Buffer.from([0]), Buffer.from(AccountTransactionV0.serialize(tx.finalized))])).digest("hex");
+    expect(tx.hash).toBe(withKind);
+    expect(toHex(AccountTransactionV0.getAccountTransactionHash(tx.finalized))).not.toBe(tx.hash);
   });
 });

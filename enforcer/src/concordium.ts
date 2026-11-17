@@ -3,6 +3,7 @@
 // The order in /spike/purchase is: build + sign payment -> hash locally -> reserve (RegisterData
 // stand-in) and wait for finalization -> only then broadcast the payment. Everything in this file
 // that sends a transaction goes through `Broadcaster`, which refuses unless broadcasting is enabled.
+import { createHash } from 'node:crypto';
 import {
   AccountAddress,
   BlockHash,
@@ -34,10 +35,22 @@ export interface BuiltTx {
   expiry: number;
 }
 
+/**
+ * The chain's transaction hash: SHA-256 over the serialized block item, i.e. the block-item kind
+ * byte (0x00 for a v0 account transaction) || signatures || header || payload.
+ *
+ * Do NOT use web-sdk 12.0.2's `Transaction.getAccountTransactionHash` /
+ * `AccountTransactionV0.getAccountTransactionHash`: it hashes without the kind byte and does not
+ * match the hash the node reports (checked against real testnet transactions, SPIKES.md Q2).
+ */
+export function chainTxHash(finalized: Transaction.Finalized): string {
+  if (finalized.version !== 0) throw new Error('only v0 account transactions are built here');
+  return createHash('sha256').update(Transaction.serializeBlockItem(finalized)).digest('hex');
+}
+
 async function finalizeAndHash(signable: Transaction.Signable, signer: AccountSigner, nonce: bigint, expiry: number): Promise<BuiltTx> {
   const finalized = await Transaction.signAndFinalize(signable, signer);
-  const hash = Buffer.from(Transaction.getAccountTransactionHash(finalized)).toString('hex');
-  return { finalized, hash, nonce, expiry };
+  return { finalized, hash: chainTxHash(finalized), nonce, expiry };
 }
 
 /** CCD transfer with memo, from `sender` at `nonce`, expiring at unix seconds `expiry`. */

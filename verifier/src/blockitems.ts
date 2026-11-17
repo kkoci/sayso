@@ -65,10 +65,35 @@ function serializeSignatures(sig: AccountTransactionSignature): Buffer {
   return Buffer.concat(parts);
 }
 
+/** Decode transfer (tag 3), transferWithMemo (22) and registerData (21) from raw payload bytes. */
+export function decodeRawPayload(b: Buffer): ChainPayload {
+  try {
+    const tag = b[0];
+    const addr = (o: number) => AccountAddress.toBase58(AccountAddress.fromBuffer(ab(b.subarray(o, o + 32))));
+    if (tag === 3 && b.length === 41) return { kind: 'transfer', to: addr(1), microCcd: b.readBigUInt64BE(33) };
+    if (tag === 22) {
+      const len = b.readUInt16BE(33);
+      if (b.length !== 35 + len + 8) throw new Error('bad length');
+      return { kind: 'transferWithMemo', to: addr(1), memo: Uint8Array.from(b.subarray(35, 35 + len)), microCcd: b.readBigUInt64BE(35 + len) };
+    }
+    if (tag === 21) {
+      const len = b.readUInt16BE(1);
+      if (b.length !== 3 + len) throw new Error('bad length');
+      return { kind: 'registerData', data: Uint8Array.from(b.subarray(3, 3 + len)) };
+    }
+    return { kind: 'other', oneofKind: `raw:${tag}` };
+  } catch {
+    return { kind: 'other', oneofKind: 'raw:malformed' };
+  }
+}
+
 function serializePayload(p: { oneofKind: string | undefined; [k: string]: unknown }): { bytes: Buffer | null; decoded: ChainPayload } {
   switch (p.oneofKind) {
-    case 'rawPayload':
-      return { bytes: Buffer.from(p.rawPayload as Uint8Array), decoded: { kind: 'other', oneofKind: 'rawPayload' } };
+    case 'rawPayload': {
+      // The public node (10.0.x) returns payloads as raw bytes; decode the kinds we use.
+      const b = Buffer.from(p.rawPayload as Uint8Array);
+      return { bytes: b, decoded: decodeRawPayload(b) };
+    }
     case 'transfer': {
       const t = p.transfer as { amount: { value: bigint }; receiver: { value: Uint8Array } };
       return {
