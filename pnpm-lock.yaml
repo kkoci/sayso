@@ -90,8 +90,29 @@ importers:
       '@noble/hashes':
         specifier: ^2.4.0
         version: 2.4.0
+    devDependencies:
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
 
-  web/proof-test: {}
+  web/proof-test:
+    dependencies:
+      '@concordium/browser-wallet-api-helpers':
+        specifier: 3.3.0
+        version: 3.3.0(@concordium/web-sdk@12.0.2(@protobuf-ts/runtime-rpc@2.11.1)(cbor2@1.12.0))(@protobuf-ts/runtime-rpc@2.11.1)
+      '@concordium/web-sdk':
+        specifier: ^12.0.2
+        version: 12.0.2(@protobuf-ts/runtime-rpc@2.11.1)(cbor2@1.12.0)
+      '@mandate/receipt':
+        specifier: workspace:*
+        version: link:../../packages/receipt
+      '@noble/hashes':
+        specifier: ^2.4.0
+        version: 2.4.0
+    devDependencies:
+      vite:
+        specifier: ^8.3.8
+        version: 8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(tsx@4.23.15)
 
 packages:
 
@@ -100,6 +121,12 @@ packages:
 
   '@cacheable/utils@2.5.0':
     resolution: {integrity: sha512-buipgOVDkkPXNR5+xBpDw7Zk2n1EvU7qBJCNUcL7rhQ//kfpOXPAvQ511Os0vpLYJ1pZnvudNytkQt2hst3wqA==}
+
+  '@concordium/browser-wallet-api-helpers@3.3.0':
+    resolution: {integrity: sha512-rs0oahrCXqFjGJo0ZFz0XDQ4w5+jTLfqbX5bqOlPspq69U22O4pbzg7F7vrjZmrUaVujPO8vSOf/GeKfYIF5dQ==}
+    peerDependencies:
+      '@concordium/web-sdk': ^12.0.2
+      '@protobuf-ts/runtime-rpc': ^2.9.1
 
   '@concordium/rust-bindings@4.0.1':
     resolution: {integrity: sha512-poJUD5qFh57wenTUKP93gL4YLSzsfnznniRgEY7OaUwa2drkLyAw+SQO0Ou7THwz8elT7pXB4bLKvIm+J+4RpA==}
@@ -1302,6 +1329,11 @@ snapshots:
     dependencies:
       hashery: 1.5.1
       keyv: 5.6.0
+
+  '@concordium/browser-wallet-api-helpers@3.3.0(@concordium/web-sdk@12.0.2(@protobuf-ts/runtime-rpc@2.11.1)(cbor2@1.12.0))(@protobuf-ts/runtime-rpc@2.11.1)':
+    dependencies:
+      '@concordium/web-sdk': 12.0.2(@protobuf-ts/runtime-rpc@2.11.1)(cbor2@1.12.0)
+      '@protobuf-ts/runtime-rpc': 2.11.1
 
   '@concordium/rust-bindings@4.0.1': {}
 

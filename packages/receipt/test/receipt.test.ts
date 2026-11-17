@@ -198,3 +198,13 @@ describe('quote fits mandate', () => {
     expect(txExpiry(mandate, quote, now + 250)).toBe(Date.parse(quote.expiry) / 1000);
   });
 });
+
+describe('required statements', () => {
+  it('builds the canonical age + country statement from the mandate', async () => {
+    const { requiredStatements } = await import('../src/index.js');
+    expect(requiredStatements(mandate)).toEqual([
+      { type: 'AttributeInRange', attributeTag: 'dob', lower: '18000101', upper: '20081126' },
+      { type: 'AttributeInSet', attributeTag: 'countryOfResidence', set: ['GB'] },
+    ]);
+  });
+});

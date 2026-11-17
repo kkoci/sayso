@@ -1,0 +1,13 @@
+# Concordium's own Web3ID verifier service, run locally (spec: "Verified with Concordium's own
+# verifier service, run locally"). Source: github.com/Concordium/concordium-web3id/services/web3id-verifier
+# Use with: mandate-verify check-identity ... --verifier-url http://127.0.0.1:8080
+services:
+  web3id-verifier:
+    image: concordium/web3id-verifier:0.8.0@sha256:76a040c2a7049067bdcecee2e8476c684db19e6e0c24c5d68a3a3f52e674c544
+    platform: linux/amd64
+    environment:
+      CONCORDIUM_WEB3ID_VERIFIER_NODE: https://grpc.testnet.concordium.com:20000
+      CONCORDIUM_WEB3ID_VERIFIER_NETWORK: testnet
+      CONCORDIUM_WEB3ID_VERIFIER_API_LISTEN_ADDRESS: 0.0.0.0:8080
+    ports:
+      - "127.0.0.1:8080:8080"
