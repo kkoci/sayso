@@ -1,10 +1,12 @@
 # Spike results
 
 Results log for the spike questions in `docs/spec-v1.1.md` ("Spike questions, updated")
-and the run-1 prompt. Each section: status, what was done, evidence (tx hashes, links),
+and the run-1 prompt. Spec v1.2 (`docs/spec-v1.2.md`, 17 Nov) folds in Q2, Q5, Q7 and Q9; the
+code follows v1.2 since 18 Nov. Each section: status, what was done, evidence (tx hashes, links),
 answer. Status is one of `OPEN`, `PARTIAL`, `ANSWERED`, `BLOCKED (needs human)`.
 
-Network: Concordium **testnet** only. Nothing was broadcast during the overnight run (17 Nov 2026).
+Network: Concordium **testnet** only. Nothing was broadcast during the overnight runs (17 and 18 Nov
+2026). Base mainnet was only read (eth_call, eth_getLogs), never written.
 
 ## Q1. Can a testnet identity proof be tied to a specific account credential? (spike 2, P0)
 
@@ -107,7 +109,11 @@ text only if it parses as a CBOR **text** string. Anything else is shown as hex:
 
 So the purchase id is visible, but behind the `5820` prefix. For CCDScan to show it plainly, the
 memo would be a CBOR text string of the hex id (`0x78 0x40` + 64 ASCII chars, 66 bytes), shown as
-`Memo (CBOR decoded): <purchase_id>`. That is a spec change, logged in Q9, not made.
+`Memo (CBOR decoded): <purchase_id>`.
+
+**18 Nov: spec v1.2 adopted the text form.** The memo is now `0x78 0x40` + the 64 lowercase hex
+characters (66 bytes). The decoder accepts only that exact form (`packages/receipt/src/memo.ts`).
+Still to confirm on a real payment that CCDScan shows it as plain text.
 
 ## Q6. Signatures and key indexes via `GetBlockItems`; account keys at a past block (spike 3)
 
@@ -159,7 +165,31 @@ Status: ANSWERED from docs and contract source; confirm on the real app in phase
   2. **App epochs.** `AppEpochAdvanced` moves the app to a new epoch, and `GetKey` derives from the
      current epoch, so the enclave keys change. `/keys` now reports `root_epoch` and `app_epoch`.
 - Onchain KMS means an EVM wallet paying gas on Ethereum or Base **mainnet** (the docs list no
-  testnet option). That is the human's call (MORNING.md).
+  testnet option). That is the human's call (MORNING.md). **Decided 18 Nov: Base.**
+
+**18 Nov, read on Base mainnet (read-only): what Phala actually deploys differs from dstack master.**
+
+- New apps from `KmsAuth` (Base proxy `0x2f83…9C`, implementation `0x1228e5ec…961a`, owner
+  `0x3926658a…a663`, i.e. Phala) are proxies to `DstackApp` implementation `0x257ff5b0…b0d9` with
+  **`version() = 2`**. It supports the epoch-less interface (`0x8fd37527`), **not** app epochs
+  (`0x8c0524c4`). Its bytecode has `addComposeHash`, `removeComposeHash`, `addDevice`,
+  `disableUpgrades`, `transferOwnership` and `upgradeToAndCall`, but no `advanceAppEpoch` or
+  `addComposeHashAtEpoch`.
+- Events present: `ComposeHashAdded`, `ComposeHashRemoved`, `DeviceAdded`, `AllowAnyDeviceSet`,
+  `UpgradesDisabled`, `OwnershipTransferred`, `Upgraded`, `Initialized`. **Absent:**
+  `PolicyChanged`, `EpochPolicyChanged`, `AppEpochAdvanced`. The history can still be rebuilt in
+  full from `ComposeHashAdded`/`Removed` plus `Upgraded`, `UpgradesDisabled` and
+  `OwnershipTransferred`.
+- `scripts/check-dstack-app.ts` rebuilds an app's history from `eth_getLogs` and compares it with
+  live state. Tested on a real third-party app (`0x2bf132cc…ec69`, deployed at Base block
+  58,402,658): 7 events, and the rebuilt allow-list (3 hashes) equals the live
+  `allowedComposeHashes`. Its owner had not called `disableUpgrades()`.
+- `KmsAuth.kmsInfo()` publishes the KMS root key
+  `02a335aea3df11d46ae0a373d3f26fbd1d208572ecc87e630e618dac693b7af721` (secp256k1, compressed), plus
+  the KMS's TDX quote and event log. This is the anchor for the `/keys` signature chain.
+- The public RPC `mainnet.base.org` rate-limits `eth_getLogs` quickly. `base-rpc.publicnode.com`
+  serves logs but refuses historical state without a token, so pass `--from-block` there.
+- Runbook with the deploy, `addComposeHash` and `disableUpgrades()` commands: `docs/phala-deploy.md`.
 
 ## Q8. Do the enclave keys survive a restart and a same-app redeploy? (phase 5)
 
@@ -198,7 +228,8 @@ all. MORNING.md gives two variants: an env value change, and a harmless compose-
    `requestVerifiablePresentation` with a raw challenge. Both support account credentials.
 7. **dstack v0.6.5 was released on 16 Nov 2026**, after the prompt's v0.6.4. The simulator is built
    from v0.6.4 as asked. Phala's offered OS images are checked at deploy time.
-8. **web-sdk 12 does not expose `GetBlockItems`** (Q6), although the gRPC API has it.
+8. **web-sdk 12 does not expose `GetBlockItems`** (Q6), although the gRPC API has it. Pinned to
+   exactly 12.0.2 (18 Nov), with a test that checks the installed version.
 9. **Prompt detail:** `buildAccountSigner({0: {1: seedHex}})` hands the seed to the SDK as a hex
    string. The enforcer instead implements `AccountSigner` inside the key object (credential 0,
    key 1), so the seed never leaves it as a string. Same signatures.
@@ -206,12 +237,38 @@ all. MORNING.md gives two variants: an env value change, and a harmless compose-
     rebroadcast the same payment. In run 1 the in-flight purchase is in memory only and is lost on
     restart (the signed payment just expires after `exec_window_s`). Persisting it is build-week work.
 11. **web-sdk 12.0.2's transaction hash is wrong** (no block-item kind byte; Q2). Fixed in the
-    enforcer; worth reporting upstream to Concordium/concordium-node-sdk-js.
+    enforcer. **Upstream fix prepared 18 Nov, not pushed:** branch
+    `fix/account-transaction-hash-kind-byte` in `out/upstream/concordium-node-sdk-js`. It changes one
+    line in each of `AccountTransactionV0.ts` and `AccountTransactionV1.ts` (`serialize` becomes
+    `serializeBlockItem`) and adds tests, including our real testnet transaction `a4c7bc6a…`.
+    Upstream's own V0 test pinned the wrong hash (`a86a51b1…`, i.e. without the kind byte). Their
+    transaction tests: 137 pass with the fix. With the fix reverted, exactly the 5 new or changed
+    hash tests fail. PR text is in `out/upstream/PR.md`, with the patch next to it. V1 is fixed by
+    the same rule but not checked against a real sponsored transaction.
 12. **Sponsored transactions** (node 10, `accountTransactionV1`) exist on testnet now. The spec's
     payment is a plain v0 transfer, and the verifier rejects anything else. If sponsored payments
     are ever wanted, the hash, signature and check-9 rules differ.
 13. **Phala Onchain KMS is mainnet-only (Ethereum or Base).** Not a conflict with "testnet only",
-    which is about Concordium, but it costs real gas. Decision for the human.
+    which is about Concordium, but it costs real gas. Decided: Base.
+14. **Spec v1.2 vs what Phala deploys (Q7).** v1.2 names `PolicyChanged` events and app epochs.
+    Phala's Base `DstackApp` (v2) has neither: `app_epoch` is always 0, and there is no on-chain
+    key rotation short of a new app. The history is still public through
+    `ComposeHashAdded`/`Removed`. The spec text should say so, and the verifier should read those
+    events, not `PolicyChanged`.
+15. **Phala's `KmsAuth` is upgradeable by Phala** (owner `0x3926…a663`). At boot the KMS asks
+    `KmsAuth`, which asks our app contract. `disableUpgrades()` on our app doesn't constrain
+    `KmsAuth`. That's one more trust assumption to name in the README.
+16. **Wallet display schema.** The mandate is signed in the browser wallet with
+    `signMessage(account, { data: <mandate_id hex>, schema: "HiAAAAA=" })` (a 32-byte array
+    schema). The wallet signs the raw 32 bytes (checked in the wallet source) and shows them as hex.
+    web-sdk 12.0.2's `deserializeTypeValue` ignores trailing bytes, so a display schema doesn't by
+    itself show that the data is exactly 32 bytes. Harmless here, because verifiers check the
+    signature over exactly the 32 id bytes. A plain-string call (`signMessage(account, "<hex>")`)
+    signs the text instead and fails verification (tested).
+17. **`/attest` is now bearer-only** (spec v1.2: no public attest route), and it still refuses
+    purchases the enforcer didn't build. `/keys` now includes `app_compose`, so anyone can check
+    sha256(app_compose) = compose_hash and read the literal policy config. On the simulator the two
+    don't match because its Info is canned; check on Phala.
 
 ## Readback results (read-only, real testnet data)
 
@@ -268,10 +325,10 @@ To look any of these up by hand, paste the hash into the search box on https://t
 | ID proof with our own 32-byte challenge | PARTIAL (code ready) | Q1 |
 | Identity verifier run locally | PARTIAL (compose file ready) | Q1 |
 | Which key signed a payment | ANSWERED | Q6 |
-| Memo size | ANSWERED: 34 bytes | Q5 |
+| Memo size | ANSWERED: 66 bytes (v1.2 text form; was 34) | Q5 |
 | Memo on token (PLT) transfers | Not in this run (Tier 3) | |
 | State at a past block | ANSWERED: public node keeps full history | Q6 |
-| Stable agent ID | Not in this run (spike 4) | |
+| Stable agent ID | ANSWERED read-only (registering needs a human) | Spike 4 |
 | 60 s payment expiry | BLOCKED | Q4 |
 | Proof tied to an account | PARTIAL | Q1 |
 | Sign, hash, reserve, then broadcast | PARTIAL | Q2, Q3 |
@@ -289,6 +346,6 @@ To look any of these up by hand, paste the hash into the search box on https://t
 - `GetKey` signature chain: implemented in `verifier/src/keychain.ts` (link 0 recovers the app root
   key, link 1 recovers the KMS root key; low-S enforced). It reproduces the spec's link-0 test vector
   exactly, and verifies the simulator's chains (app root `02818494…`, KMS root `0321529e…`). Still to
-  do: pin the real KMS root key as the anchor (from `DstackKms.kmsInfo().k256Pubkey` for Onchain KMS)
-  and wire the check into `check-payment`.
+  do: pin the real KMS root key as the anchor, and wire the check into `check-payment`. For Phala's
+  Base KMS the anchor is `02a335ae…7af721` (`KmsAuth.kmsInfo()`, Q7; `check-dstack-app.ts` prints it).
 - Persist the in-flight purchase so a restarted enforcer can only rebroadcast the same payment.
