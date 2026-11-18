@@ -1,196 +1,201 @@
-# Morning: what needs you
+# Morning: what needs you (18 Nov 2026)
 
-Written overnight on 17 Nov 2026. Each section is one STOP from the run-1 prompt.
-Nothing was broadcast to any chain overnight, and nothing was deployed.
+Written overnight. Nothing was broadcast on any chain, nothing was deployed or pushed, and no wallet
+file was opened. Base mainnet was only read.
 
-All commands run from the repo root (`C:\Users\kkoci\Documents\concordium\mandate`) in Git Bash unless noted.
+All commands run from the repo root (`C:\Users\kkoci\Documents\concordium\mandate`) in Git Bash unless
+noted. A line starting with `!` means: type it in the Claude session, so it runs in your shell and
+never passes through me.
 
-## Where things stand
+## What happened overnight (7 commits, 95 tests passing)
 
-| Phase | State |
-|---|---|
-| 0 scaffold | done |
-| 1 receipt library | done, 58 tests, vectors in `packages/receipt/vectors.json` |
-| 2 identity proof | code done (page + `check-identity`), needs your wallet clicks: **STOP 1** |
-| 3 enforcer on simulator | done: simulator built from dstack v0.6.4 in Docker, enforcer runs against it |
-| 4 payment path | code done and tested offline (dry run, verifier negatives); live run needs **STOP 2 to 4** |
-| 5 Phala | researched (Q7 answered from docs + contract source); deploy needs **STOP 2** and **STOP 5** |
+| # | Your item | Result |
+|---|---|---|
+| 1 | Code in line with v1.2 | Done. Memo is a 66-byte CBOR text string. Mandate and quote signatures are `signMessage` over the 32 id bytes (the proof page can now **sign the mandate**; `check-identity --mandate-sig`). The age cutoff already came from `not_before` (now pinned by tests). Sponsored payments are rejected by name at check 8. Vectors: only the memo changed; ids are the same. |
+| 2 | Pin web-sdk 12.0.2 | Done, plus a test that fails if another version is installed. |
+| 3 | Phala on Base | Prepared, not deployed: `docs/phala-deploy.md`. Also `/attest` is bearer-only now (v1.2), `/keys` shows `app_compose`, and new `scripts/check-dstack-app.ts` (read-only Base history reader). |
+| 4 | Upstream hash fix | Ready in `out/upstream/`: branch, patch, `PR.md`. Not pushed. 137 upstream tests pass; the new tests fail without the fix. |
+| 5 | Spike 4 (badge) | Answered read-only in `SPIKES.md` → "Spike 4". Testnet registry `<12802,0>`. About 19 CCD to register plus 14 CCD to pin the card. ID = `ccd:4221332d34e1694168c2a0c0b3fd0f27/cis-2:<badge>`. |
+| 6 | This file | You're reading it. |
 
-Read `SPIKES.md` Q9 first: four findings change things (web-sdk 12.0.2 computes the wrong
-transaction hash, already fixed; public `/attest`; env vars not measured on Phala; memo display).
+Read these first in `SPIKES.md` Q9:
+- **#14:** Phala's Base `DstackApp` is an older version, with **no app epochs and no
+  `PolicyChanged` event**, unlike spec v1.2's wording. The history is still public through
+  `ComposeHashAdded`/`Removed`. The spec text needs a line.
+- **#15:** Phala can upgrade its own `KmsAuth`, which is a trust assumption for the README.
 
-## Decisions I need from you (short answers are fine)
-
-1. **KMS for the Phala app.** Default `--kms phala` (Cloud KMS) keeps the allowed-compose-hash list
-   in Phala's backend with no public history. `--kms base` (or `ethereum`) puts it in a per-app
-   `DstackApp` contract whose every change is a public event. The spec wants public history, so I
-   recommend **Base**. It needs an EVM wallet with a little ETH on Base **mainnet** (no testnet
-   option in Phala's docs) and its private key passed to `phala deploy --private-key` once.
-2. **Where the enforcer image lives.** Phala must pull it. Options: a **public** GHCR image
-   (simplest; the code becomes visible, which verification wants eventually anyway), or a private
-   registry with pull credentials given to Phala. The repo itself stays private either way.
-3. **Simulator keys on real accounts:** I assumed **no** (phase 4 runs with the Phala keys, as the
-   prompt says). Say so if you want a simulator-key dry run on testnet first.
+**Housekeeping, please look:** `C:\Users\kkoci\Documents\concordium\` (the folder *above* the repo)
+holds a file named `sdphrseconcordium.txt` and two wallet screenshots. I didn't open them. If that
+is a seed phrase, it's one directory away from a working tree that tools scan. Consider moving it
+somewhere outside any project folder.
 
 ---
 
-## STOP 1: Phase 2, identity proof (wallet clicks)
+## STOP 1: identity proof and mandate signature (wallet clicks, about 15 min)
 
-Goal: one proof from `PRINCIPAL` that must pass, and two proofs that must fail
-(`PRINCIPAL_B` on the same mandate, and a wrong challenge).
+You need the Concordium Browser Wallet on **testnet** with `PRINCIPAL` and `PRINCIPAL_B`, each
+backed by a testnet identity.
 
-You need: Concordium Browser Wallet on **testnet**, with both `PRINCIPAL` and `PRINCIPAL_B` in it,
-and each account backed by a testnet identity (the proof needs a date of birth and country of
-residence on the identity; age 18+ and country `GB` are the fixture's requirement, see step 4).
+**Step 1.1.** Paste me the five addresses: `PRINCIPAL`, `PRINCIPAL_B`, `SPENDING`, `CONTROL`, `SHOP`.
+(Addresses only, nothing else from the wallet.) I'll check each one exists on testnet, read-only.
 
-1. Start the page:
-   ```sh
-   pnpm --filter @mandate/proof-test dev
-   ```
-   Open http://127.0.0.1:5173 in the browser that has the wallet.
+**Step 1.2.** Start the page:
+```sh
+pnpm --filter @mandate/proof-test dev
+```
+Open http://127.0.0.1:5173 in the browser that has the wallet.
 
-2. Click **Connect wallet**. Approve in the wallet. In the wallet, select `PRINCIPAL` first.
-   The line under the button must say `on testnet`.
+**Step 1.3.** Click **Connect wallet**, approve, and select `PRINCIPAL` in the wallet. The line under
+the button must end in `on testnet`.
 
-3. Click **Use connected account as principal**. Check `principal_account` in the box is `PRINCIPAL`.
+**Step 1.4.** Click **Use connected account as principal**. If your identity's country of residence
+isn't `GB`, change `"country_in": ["GB"]` to your two-letter country. Leave `min_age` at 18.
 
-4. If your testnet identity is not resident in `GB`, edit `"country_in": ["GB"]` in the box to your
-   identity's country (two letters) before locking. Leave `min_age` at 18.
+**Step 1.5.** Click **Lock mandate**, then **Download m.json**. Save it as `out/identity/m.json`
+(create the folder).
 
-5. Click **Lock mandate**, then **Download m.json**. Move it to `out/identity/m.json`
-   (create the folder).
+**Step 1.6.** Click **Sign mandate (principal)**. The wallet shows 32 bytes as hex (the
+`mandate_id` shown on the page). Approve, and save the download as `out/identity/m.sig.json`.
 
-6. Click **Request proof (challenge = mandate_id)**. In the wallet popup, pick the **`PRINCIPAL`**
-   account's credential and approve. Click **Download proof JSON**, save as
-   `out/identity/p-principal.json`.
+**Step 1.7.** Click **Request proof (challenge = mandate_id)**, pick the **`PRINCIPAL`** credential in
+the wallet popup, and approve. Click **Download proof JSON** and save it as
+`out/identity/p-principal.json`.
 
-7. Click **Request proof (challenge = mandate_id)** again. This time pick **`PRINCIPAL_B`** in the
-   wallet popup (switch accounts in the popup or in the wallet first, do not reload the page).
-   Download, save as `out/identity/p-principal-b.json`.
+**Step 1.8.** Same button again, but pick **`PRINCIPAL_B`** in the popup (don't reload the page).
+Save it as `out/identity/p-principal-b.json`.
 
-8. Click **Negative test: proof with a different challenge**, pick `PRINCIPAL`, download, save as
-   `out/identity/p-wrong-challenge.json`.
+**Step 1.9.** Click **Negative test: proof with a different challenge** and pick `PRINCIPAL`. Save it
+as `out/identity/p-wrong-challenge.json`.
 
-9. Run the checks:
-   ```sh
-   cd verifier
-   pnpm verify check-identity --mandate ../out/identity/m.json --proof ../out/identity/p-principal.json
-   pnpm verify check-identity --mandate ../out/identity/m.json --proof ../out/identity/p-principal-b.json
-   pnpm verify check-identity --mandate ../out/identity/m.json --proof ../out/identity/p-wrong-challenge.json
-   ```
-   Expected: `AUTHORISED`, then `NOT_AUTHORISED (check 2c)`, then `NOT_AUTHORISED (check 2b)`.
+**Step 1.10.** Say "STOP 1 files saved". I then run (read-only):
+```sh
+cd verifier
+pnpm verify check-identity --mandate ../out/identity/m.json --proof ../out/identity/p-principal.json --mandate-sig ../out/identity/m.sig.json
+pnpm verify check-identity --mandate ../out/identity/m.json --proof ../out/identity/p-principal-b.json
+pnpm verify check-identity --mandate ../out/identity/m.json --proof ../out/identity/p-wrong-challenge.json
+```
+Expected: `AUTHORISED`, then `NOT_AUTHORISED (check 2c)`, then `NOT_AUTHORISED (check 2b)`.
 
-10. Optional, the spec's "Concordium's own verifier service, run locally": start Docker Desktop, then
-    ```sh
-    docker compose -f verifier/docker-compose.web3id-verifier.yml up -d
-    ```
-    and repeat step 9 with `--verifier-url http://127.0.0.1:8080` added to each command.
-
-11. Tell me the three outputs (or just say "done", the files are in `out/identity/`).
-    The proofs contain no private data beyond what the statement proves, but `out/` is git-ignored anyway.
-
-If the wallet popup refuses the request, or offers only an "identity" proof and no account to pick,
-copy the exact message. That is the case the prompt says to stop on, and I'll write it up.
+If the wallet refuses, or offers only an "identity" proof with no account to pick, copy the exact
+message. That is the prompt's stop case, and I'll write it up.
 
 ---
 
-## STOP 2: Phase 5, deploy the enforcer on Phala (needed before phase 4, which uses the Phala keys)
+## STOP 2: deploy the enforcer on Phala, Onchain KMS on Base
 
-Answer decisions 1 and 2 above first. Then:
+Full runbook: `docs/phala-deploy.md`. Here are your steps only.
 
-1. Log in to Phala (interactive, so run it with the `!` prefix in this session):
-   ```
-   ! npx phala@1.2.7 login
-   ```
-2. Tell me "logged in". I will then, without sending any chain transaction:
-   - run `npx phala os-images` and pick a dstack OS image **0.6.3 or newer** (if none is offered,
-     I stop and tell you what is),
-   - build the enforcer image and push it to the registry you chose (for GHCR I need
-     `! gh auth refresh -s write:packages` from you once),
-   - render `out/phase5/docker-compose.yml` with the image digest and your three addresses
-     (`scripts/render-phala-compose.ts`), and log its compose hash,
-   - show you the exact `phala deploy` command before running it.
-3. Give me the three addresses: `SPENDING`, `CONTROL`, `SHOP` (and `PRINCIPAL` for the mandate).
-4. If you chose Base: the deploy needs your EVM key once (`--private-key`). Run that one command
-   yourself with `!` so the key never passes through me; I'll print it with a placeholder.
-5. Pick a bearer token for the purchase route and keep it out of the chat:
-   ```
-   ! openssl rand -hex 24 > out/phase5/enforcer-token && echo saved
-   ```
+**Step 2.1.** Create the fresh EVM wallet. Send it about **0.002 ETH on Base mainnet**. Don't paste
+its key anywhere in the chat.
 
----
+**Step 2.2.** Install Foundry's `cast` if you don't have it (`cast --version` must work). It's
+needed for `disableUpgrades()` in step 2.9.
 
-## STOP 3: Phase 4 step 1, add the enclave keys to SPENDING and CONTROL
+**Step 2.3.** Log in to Phala:
+```
+! npx phala@1.2.7 login
+```
 
-Needs the deployed enforcer's URL from STOP 2. Nothing here touches your wallet files.
+**Step 2.4.** Say "go GHCR" with your GitHub user name. This is your OK to push the image publicly.
+If needed, first run `! gh auth refresh -s write:packages`. I then build and push, record the
+digest, render `out/phase5/docker-compose.yml` with your three addresses, and list the OS images.
+None of this touches a chain.
 
-1. I run (read-only; it reads your current key 0 from chain and refuses simulator keys):
-   ```sh
-   cd scripts
-   pnpm exec tsx make-update-keys.ts --enforcer https://<enforcer-url>/ --spending <SPENDING> --control <CONTROL>
-   ```
-   It writes `out/phase4/update-keys-spending.json` and `out/phase4/update-keys-control.json`
-   (key 0 = your existing key, key 1 = enclave key, threshold 1) and prints two
-   `concordium-client account update-keys ... --credId ... --sender ... --secure` commands.
-2. **You** run the two printed commands with `concordium-client` (it will ask for your key
-   password). Check that key 0 in each file is the key you expect before confirming.
-3. Say "keys updated". I then run, read-only:
-   ```sh
-   pnpm exec tsx check-account-keys.ts --enforcer https://<enforcer-url>/ --spending <SPENDING> --control <CONTROL>
-   ```
-   and log the result (block hash, keys, thresholds) in SPIKES.md.
+**Step 2.5.** Make the bearer token (kept out of the chat):
+```
+! printf 'ENFORCER_TOKEN=%s\n' "$(openssl rand -hex 24)" > out/phase5/enforcer.env
+```
+
+**Step 2.6.** I show you the exact deploy command with the real OS image name filled in. **You** run
+it. The key goes in through a silent prompt (`read -rs PRIVATE_KEY`), see the runbook step 4. It
+sends one Base transaction (`deployAndRegisterApp`).
+
+**Step 2.7.** Tell me the CVM's URL and the Base block of the deploy transaction (from the CLI
+output, or from Basescan for the `app_id` address).
+
+**Step 2.8.** I check, read-only:
+- `/keys`;
+- sha256(app_compose) = compose_hash;
+- `check-dstack-app.ts`: you are the owner, the compose hash is allowed, the events are there;
+- that the key chain recovers the KMS root `02a335ae…`.
+
+**Step 2.9.** **You** freeze the contract rules (irreversible, on purpose):
+```
+! cast send 0x<app_id> "disableUpgrades()" --rpc-url https://mainnet.base.org --interactive
+```
+I rerun `check-dstack-app.ts` and expect `upgrades_disabled: true`.
 
 ---
 
-## STOP 4: Phase 4 steps 2 to 6, the live purchase and the negative tests
+## STOP 3: add the enclave keys to SPENDING and CONTROL
 
-1. Export **only the SHOP test key** from your wallet to a file, for example
-   `C:\Users\kkoci\mandate-secrets\shop-key.json` (outside the repo). Tell me the path. I load it
-   only inside `scripts/sign-quote.ts` to sign, never print it, and the script checks the signature
-   against SHOP's on-chain keys.
-2. Make sure SPENDING holds a few CCD (each purchase is at most 1 CCD, plus fees) and CONTROL holds
-   about 1 CCD for `RegisterData` fees.
-3. Then I run, in order (the quote expires 5 minutes after it is made):
-   ```sh
-   cd scripts
-   pnpm exec tsx make-fixtures.ts --enforcer https://<url>/ --principal <PRINCIPAL> --spending <SPENDING> --control <CONTROL> --shop <SHOP> --amount 100000
-   pnpm exec tsx sign-quote.ts --quote ../out/phase4/quote-<id>.json --shop <SHOP> --key-file <path>
-   ENFORCER_TOKEN=$(cat ../out/phase5/enforcer-token) pnpm exec tsx purchase.ts --enforcer https://<url>/ --mandate ../out/phase4/mandate.json --quote ../out/phase4/quote-<id>.json --sig ../out/phase4/quote-<id>.sig.json --dry-run
-   ```
-   then the same `purchase.ts` command **without `--dry-run`**. That one sends two testnet
-   transactions (reservation, then payment of 0.1 CCD to SHOP). I will ask you before running it.
-4. Verify and run the negatives:
-   ```sh
-   cd verifier
-   pnpm verify check-payment --receipt ../out/phase4/purchase-<id>.json          # AUTHORISED
-   ```
-   - swapped quote: I make a second quote, you let me sign it with the SHOP key, I swap it into the
-     receipt → expect `NOT_AUTHORISED (check 6)`,
-   - edited amount → expect `NOT_AUTHORISED (check 6)`,
-   - unrelated transfer: **you** send 0.1 CCD from SPENDING to SHOP with your recovery key (key 0),
-     with any memo, and give me the transaction hash. I point a copy of the receipt at it →
-     expect `NOT_AUTHORISED (check 8)`.
-5. For Q4 (shortest expiry that works) I repeat the purchase with mandates of 45, 30 and 20 s
-   `exec_window_s`, if you are happy to spend a few more testnet CCD.
+**Step 3.1.** I run, read-only:
+```sh
+cd scripts && pnpm exec tsx make-update-keys.ts --enforcer https://<url>/ --spending <SPENDING> --control <CONTROL>
+```
+It refuses simulator keys, writes `out/phase4/update-keys-*.json` (key 0 = yours, key 1 = enclave,
+threshold 1) and prints two `concordium-client account update-keys …` commands.
+
+**Step 3.2.** **You** check that key 0 in each file is your existing key, then run the two printed
+commands with `concordium-client`.
+
+**Step 3.3.** Say "keys updated". I run `check-account-keys.ts` (read-only) and log it in SPIKES.
 
 ---
 
-## STOP 5: Phase 5, keys across restart and redeploy
+## STOP 4: the live purchase and the negatives
 
-1. I record `/keys` (both public keys, compose hash, app id, OS image, epochs).
-2. Restart the CVM (`npx phala cvms restart <id>`), record `/keys` again. Expect: same keys.
-3. Redeploy under the **same app** with a changed env var **value** (`phala deploy --cvm-id <id> -e ...`).
-   Per Phala's docs this does **not** change the compose hash. Record compose hash and keys.
-4. Redeploy under the same app with a harmless **compose-file** change (for example a comment-free
-   extra label). This gives a second compose hash. With Onchain KMS it needs a new
-   `addComposeHash` from your EVM wallet (again a `!` command you run). Record both compose
-   hashes and the keys. This is the "same key across upgrades" case the per-purchase attestation
-   exists for.
+**Step 4.1.** Export **only the SHOP test key** to a file outside the repo, for example
+`C:\Users\kkoci\mandate-secrets\shop-key.json`, and tell me the path. Only `sign-quote.ts` loads it,
+it never prints the key, and it checks the signature against SHOP's on-chain keys.
+
+**Step 4.2.** I make the fixtures, sign the quote, and do a **dry run**:
+```sh
+cd scripts
+pnpm exec tsx make-fixtures.ts --enforcer https://<url>/ --principal <PRINCIPAL> --spending <SPENDING> --control <CONTROL> --shop <SHOP> --amount 100000
+pnpm exec tsx sign-quote.ts --quote ../out/phase4/quote-<id>.json --shop <SHOP> --key-file <path>
+set -a; . ../out/phase5/enforcer.env; set +a
+pnpm exec tsx purchase.ts --enforcer https://<url>/ --mandate ../out/phase4/mandate.json --quote ../out/phase4/quote-<id>.json --sig ../out/phase4/quote-<id>.sig.json --dry-run
+```
+
+**Step 4.3.** I show you the dry-run result and **ask before the live run**. It sends two testnet
+transactions: the reservation from CONTROL, then 0.1 CCD from SPENDING to SHOP. The quote expires 5
+minutes after step 4.2, so reply soon or I'll make a new one.
+
+**Step 4.4.** After the live run I run `check-payment` (expect `AUTHORISED`) and the negatives
+(swapped quote → check 6, edited amount → check 6). Paste the payment hash into CCDScan's search box:
+the memo should show as plain text now (`Memo (CBOR decoded): <purchase_id>`).
+
+**Step 4.5.** Unrelated-transfer negative: **you** send 0.1 CCD from SPENDING to SHOP with your own key
+(any memo) and give me the hash. Expect `NOT_AUTHORISED (check 8)`.
+
+**Step 4.6.** Optional, for Q4: say whether I may repeat the purchase with 45, 30 and 20 s
+`exec_window_s` (about 3 × 0.1 CCD plus fees).
 
 ---
 
-## Already running locally (you can stop it)
+## STOP 5: keys across restart and update
 
-- `docker compose -f enforcer/docker-compose.sim.yml ps`: dstack simulator + enforcer on
-  `127.0.0.1:8000` (simulator keys, broadcasting off).
-- Stop with `docker compose -f enforcer/docker-compose.sim.yml down`.
+**Step 5.1.** I record `/keys`. Then: `! npx phala@1.2.7 cvms restart <cvm-id>`. I record `/keys` again
+and expect the same keys.
+
+**Step 5.2.** Compose change (new compose hash). I render `docker-compose-v2.yml` (a harmless extra
+label), and **you** run the update from runbook step 7, which sends one Base `addComposeHash`
+transaction. I record both compose hashes, the keys, and the new `ComposeHashAdded` event. Expect the
+same keys (Phala says keys follow `app_id`).
+
+---
+
+## Decisions that can wait until build week
+
+- **Upstream PR.** Open it from your GitHub account? Steps are in `out/upstream/PR.md`. I won't push.
+- **Agent badge.** Where to host the agent card (`agent_uri`): a public repo or Pages, a gist, or the
+  enforcer itself. Registering costs about 33 testnet CCD from `PRINCIPAL`. Steps are in SPIKES →
+  "Spike 4".
+- **Spec text** for SPIKES Q9 #14 and #15 (no app epochs, Phala's `KmsAuth` trust).
+
+## Still running locally
+
+The simulator plus enforcer (rebuilt tonight with the v1.2 code) on `127.0.0.1:8000`, using
+simulator keys with broadcasting off. Stop it with
+`docker compose -f enforcer/docker-compose.sim.yml down`.
