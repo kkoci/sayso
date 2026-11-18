@@ -270,6 +270,91 @@ all. MORNING.md gives two variants: an env value change, and a harmless compose-
     sha256(app_compose) = compose_hash and read the literal policy config. On the simulator the two
     don't match because its Info is canned; check on Phala.
 
+## Spike 4. Registering an agent badge on testnet (CIS-8004)
+
+Status: ANSWERED read-only (18 Nov). Registering needs a human: it is a testnet transaction from
+`PRINCIPAL`, and the card needs a public URL.
+
+**Sources.** Concordium docs (mainnet pages only, no testnet values):
+<https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/index.html>, `cis-8004.html`,
+`mcp-service.html`, `agent-card.html`, `concordium-badge.html`, `indexer.html`. Testnet values
+come from the hosted MCP server (`https://agent-registry-mcp.concordium.com/mcp`, `/healthz` =
+`{"ok":true,"version":"0.1.0"}`) and were **cross-checked on our own testnet node**
+(`scripts/spike4-readback.ts`, output in `out/spikes/spike4-readback.json`).
+
+**Testnet facts.**
+
+| What | Value | How checked |
+|---|---|---|
+| CIS-8004 Agent Registry | `<12802,0>`, name `init_CIS-8004` | MCP `contract_info` + `GetInstanceInfo` on our node |
+| Module ref | `0e57473715d1c2a364fa626b8783688db32b7fac9d0e2fc97043da91e1a7d3eb` | both |
+| Contract owner / admin | owner `3dt3UMPz…13hhB` (instance), admin `3whdieGH…vajR8` (MCP `contract_info`, not re-read by us) | owner: node; admin: MCP |
+| CIS-8 key registry | `<12801,0>` | MCP |
+| Entrypoints | 22, incl. `register`, `setAgentURI`, `agentOf`, `revoke`, `transfer`, `upgrade` | node |
+| CAIP-2 chain id | `ccd:4221332d34e1694168c2a0c0b3fd0f27` (first 32 hex of the testnet genesis hash) | MCP `check_badge` "expected.chain" |
+| Agents so far | token ids up to 1253 (17 Nov 23:22 UTC) | MCP `recent_registrations` |
+
+**Pitfall:** every MCP tool takes `network` and it **defaults to `mainnet`**. Always pass
+`"network": "testnet"`. The Base58 token address (`token_address` tool) has no network in it;
+only the CAIP-19 form below names the chain.
+
+**What it costs (real testnet transactions, read from our node).**
+
+| Tx | Entrypoint | Energy | Fee | CCD sent |
+|---|---|---|---|---|
+| `f274c964…` | `register` (minted token 1253) | 2,432 | 18.653692 CCD | 0 |
+| `fdd82196…` | `register` (minted token 1252) | 2,442 | 18.696474 CCD | 0 |
+| `525206e3…` | `setAgentURI` (token 1253, pin the badged card) | 1,816 | 13.928908 CCD | 0 |
+
+So there's no registration fee, only the transaction fee: about **19 CCD to register plus about 14 CCD
+to pin the final card**, so roughly 33 CCD of testnet CCD from `PRINCIPAL`.
+
+**What ID we get.** `register` mints a CIS-2 NFT to the sender with a sequential u64 `token_id`.
+The transaction's own events carry it: the CIS-2 Mint event `fe 08 <u64 LE>` (for example
+`fe08e504000000000000…` = 1253), followed by the CIS-8004 `Registered` event (tag 240).
+`spike4-readback.ts --tx <hash>` prints `minted_token_id`. From the token id:
+
+- badge / token address (Base58Check of `0x02 || ULEB128(12802) || ULEB128(0) || token_id u64 LE`),
+  for example token 1253 = `JyP9YD4TswwGeC8X8An8Z` (MCP `token_address`);
+- **canonical, network-qualified ID (CAIP-19):**
+  `ccd:4221332d34e1694168c2a0c0b3fd0f27/cis-2:<badge>`. This is what goes in `mandate.agent`.
+  The receipt library accepts any string there today, and the fixture has a placeholder; tightening
+  that is build week.
+
+**Verification (spec check 3)**, as the badge docs and `check_badge` do it: parse the badge, call
+`agentOf(token_id)` on `<12802,0>` (owner, status `Active`, `agent_uri`, `metadata_hash`), fetch
+`agent_uri`, and require SHA-256(raw body) = `metadata_hash`. Our check adds "owner = the mandate's
+principal, as of the reservation block", plus the bundled card bytes from the receipt instead of a
+live fetch. Real example: token 1253 passes all of `check_badge`'s checks. Its `metadata_hash`
+changed from `2c5e4b0f…` at `register` to `7498c8fc…` after `setAgentURI`, which shows the two-step
+flow: a card without the badge first, then the card with the badge.
+
+**Steps for us (build week, or when you want the badge).** Owner = `PRINCIPAL`, so check 3's "owned by
+the principal" holds.
+
+1. MCP `build_agent_card` with `network: "testnet"`, `name`, `description`,
+   `owner_account: <PRINCIPAL>`, `agent_uri: <public URL>`, `token_id: null`. It returns the card
+   JSON and its SHA-256.
+2. Host those exact bytes at `agent_uri` (any static host that serves the bytes unchanged; the hash
+   is over the raw response body). **Decision for you:** where. A public repo, GitHub Pages or a gist
+   all need a push or an upload.
+3. MCP `build_register` with `network: "testnet"`, `sender: <PRINCIPAL>`, `agent_uri`,
+   `metadata_hash_hex`. It returns `{ hex, schema_json }` (the MCP holds no keys).
+4. **You** send it: `concordium-client contract update 12802 --entrypoint register
+   --parameter-binary register.bin --energy 4000 --sender <PRINCIPAL> --grpc-ip
+   grpc.testnet.concordium.com --grpc-port 20000 --secure` (`register.bin` = the hex as bytes),
+   or the browser wallet's contract-update request. The exact `concordium-client` flags are from
+   memory: check `concordium-client contract update --help` first. About 19 CCD.
+5. `spike4-readback.ts --tx <hash>` gives the token id. MCP `token_address` gives the badge.
+6. MCP `build_agent_card` again with `token_id` (or `build_agent_badge` on the hosted card), host the
+   new bytes, then `build_set_agent_uri` (`token_id`, new `metadata_hash_hex`, `sender`), and you
+   send it like step 4 with `--entrypoint setAgentURI`. About 14 CCD.
+7. MCP `check_badge` with `network: "testnet"`, `id: <badge>`: expect `badge_valid: true`.
+
+Not tried: the CIS-8 binding and `external_reference`. The `build_register` description says the
+Cis10 `external_reference` variant "currently rejects on the live DevNet/TestNet deployments", so
+leave it out.
+
 ## Readback results (read-only, real testnet data)
 
 `scripts/spike-readback.ts`, run 17 Nov 2026 ~04:55 UTC against `grpc.testnet.concordium.com:20000`
