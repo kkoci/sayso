@@ -124,9 +124,12 @@ describe('dstack v1 client', () => {
 });
 
 describe('routes', () => {
-  it('/attest refuses purchases the enforcer did not build', async () => {
+  it('/attest is not public: no token -> 401; with the token, refuses purchases the enforcer did not build', async () => {
     const { app } = await setup();
-    const r = await app.request('/attest', { method: 'POST', body: JSON.stringify({ purchaseId: '01'.repeat(32), txHash: '02'.repeat(32) }) });
+    const body = JSON.stringify({ purchaseId: '01'.repeat(32), txHash: '02'.repeat(32) });
+    expect((await app.request('/attest', { method: 'POST', body })).status).toBe(401);
+    expect((await app.request('/attest', { method: 'POST', headers: { authorization: 'Bearer wrong' }, body })).status).toBe(401);
+    const r = await app.request('/attest', { method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body });
     expect(r.status).toBe(404);
   });
 
@@ -153,7 +156,9 @@ describe('routes', () => {
     expect(ledger.has(body.purchase_id, body.payment.tx_hash)).toBe(true);
 
     // Now /attest works for this purchase, and report data is reportData(pid, tx, spendKey).
-    const a = await app.request('/attest', { method: 'POST', body: JSON.stringify({ purchaseId: body.purchase_id, txHash: body.payment.tx_hash }) });
+    const a = await app.request('/attest', {
+      method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ purchaseId: body.purchase_id, txHash: body.payment.tx_hash }),
+    });
     expect(a.status).toBe(200);
     expect(transport.attested.at(-1)).toBe(toHex(reportData(body.purchase_id, body.payment.tx_hash, keys.spend.publicKeyHex)));
   });
@@ -187,6 +192,7 @@ describe('routes', () => {
     const reqs: [string, RequestInit][] = [
       ['/health', {}], ['/keys', {}], ['/nope', {}],
       ['/attest', { method: 'POST', body: '{"purchaseId":"zz"}' }],
+      ['/attest', { method: 'POST', headers: auth, body: '{"purchaseId":"zz"}' }],
       ['/spike/purchase?dry_run=1', { method: 'POST', headers: auth, body: JSON.stringify({ mandate, quote, quoteSignature }) }],
       ['/spike/purchase', { method: 'POST', headers: auth, body: JSON.stringify({ mandate, quote, quoteSignature }) }],
       ['/spike/purchase', { method: 'POST', headers: auth, body: 'not json' }],

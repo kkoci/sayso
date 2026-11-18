@@ -51,7 +51,7 @@ pnpm verify check-payment --receipt r.json
 - Only the enforcer container mounts the dstack socket: anything that can reach it can get the keys.
 - Enclave seeds stay inside the `EnclaveKey` object. No route returns them; a test checks every
   route's response for them in hex and base64.
-- No route signs caller-supplied bytes. `/attest` only attests purchases this enforcer built.
+- No route signs caller-supplied bytes. `/attest` needs the bearer token and only attests purchases this enforcer built (spec v1.2: no public attest route).
 - Policy (accounts, caps, broadcast switch) is literal in the deployed compose file, because on
   Phala an encrypted env var's value is not part of the compose hash.
 - Run-1 hard caps: at most 1 CCD per purchase, `pay_to` must be the configured SHOP account.

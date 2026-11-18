@@ -3,9 +3,11 @@
 // Routes:
 //   GET  /health
 //   GET  /keys                  public keys, domains, app id, compose hash, OS image, agent version
-//   POST /attest {purchaseId, txHash}
-//        attestation over reportData(purchaseId, txHash, spendKey). Only for purchases this
-//        enforcer built itself (see note below), unless ENFORCER_DEV_ATTEST_ANY=1 on the simulator.
+//   POST /attest {purchaseId, txHash}   bearer token
+//        re-attest reportData(purchaseId, txHash, spendKey) for a purchase this enforcer built
+//        itself. Spec v1.2: there is no public attest route; the purchase route already returns
+//        the attestation. On the simulator only, ENFORCER_DEV_ATTEST_ANY=1 opens it for any pair
+//        and without the token (main.ts refuses that switch on any other app id).
 //   POST /spike/purchase        phase 4, bearer token; see purchase.ts
 //
 // No route signs caller-supplied bytes. Ever.
@@ -84,6 +86,7 @@ export function createApp(d: AppDeps): Hono {
   app.get('/keys', (c) => c.json(publicKeysView(d)));
 
   app.post('/attest', async (c) => {
+    if (!d.devAttestAny && !bearerOk(c.req.header('authorization'), d.token)) return c.json({ error: 'unauthorised' }, 401);
     const body = (await c.req.json().catch(() => null)) as { purchaseId?: unknown; txHash?: unknown } | null;
     try {
       assertHex(body?.purchaseId, 'purchaseId', 32);
