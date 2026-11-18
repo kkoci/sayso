@@ -1,0 +1,167 @@
+# Deploying the enforcer on Phala, Onchain KMS on Base
+
+Runbook for spec v1.2 "Public record of allowed code". Written 18 Nov 2026 against `phala@1.2.7`.
+**Nothing here has been run yet.** Commands that sign an EVM transaction or deploy are for you to
+run (with the `!` prefix in the Claude session), so no key ever passes through Claude.
+
+`<...>` marks a placeholder. Shell: Git Bash, from the repo root.
+
+## What was checked on Base before writing this (read-only, 18 Nov 2026)
+
+- Phala's `KmsAuth` on Base is `0x2f83172A49584C017F2B256F0FB2Dca14126Ba9C` (a proxy; implementation
+  `0x1228e5ec…961a`, owner `0x3926658a…a663`, i.e. Phala).
+- New apps get a proxy to `DstackApp` implementation `0x257ff5b0…b0d9`, **`version() = 2`**. It
+  supports the epoch-less interface (`0x8fd37527`) and **not** the app-epoch one (`0x8c0524c4`).
+  So the setters are `addComposeHash(bytes32)`, `removeComposeHash(bytes32)`, `addDevice(bytes32)`,
+  `disableUpgrades()`, `transferOwnership(address)`. There is no `advanceAppEpoch`, and
+  `app_epoch` stays 0.
+- Its bytecode emits `ComposeHashAdded`, `ComposeHashRemoved`, `DeviceAdded`, `AllowAnyDeviceSet`,
+  `UpgradesDisabled`, `OwnershipTransferred`, `Upgraded`. It does **not** emit `PolicyChanged`
+  or `EpochPolicyChanged` (those are in dstack master, not in what Phala deploys).
+- `KmsAuth.kmsInfo()` publishes the KMS root key (secp256k1, compressed):
+  `02a335aea3df11d46ae0a373d3f26fbd1d208572ecc87e630e618dac693b7af721`, with the KMS's own TDX quote
+  and event log. This is the anchor the `/keys` signature chain must recover to.
+- `scripts/check-dstack-app.ts` rebuilt the full history of a real third-party app
+  (`0x2bf132cc…ec69`, 7 events from its deploy block) and the allow-list rebuilt from events matched
+  the live contract state.
+
+## 0. Once: tools and wallet
+
+1. A **fresh** EVM wallet (you said you'd make one). Fund it with about **0.002 ETH on Base
+   mainnet**. The CLI refuses to deploy below 0.001 ETH; each transaction costs a fraction of a cent.
+2. Foundry's `cast`, for `disableUpgrades()` and manual `addComposeHash` (Windows: install Foundry
+   in WSL, or use `foundryup` from Git Bash; `cast --version` must work). `cast send --interactive`
+   asks for the key without echoing it.
+3. `npx phala@1.2.7 login`.
+
+## 1. Image (needs your OK to push; not done tonight)
+
+```sh
+docker build -f enforcer/Dockerfile -t ghcr.io/<you>/mandate-enforcer:run1 .
+docker push ghcr.io/<you>/mandate-enforcer:run1        # GHCR package must be public
+docker buildx imagetools inspect ghcr.io/<you>/mandate-enforcer:run1 --format '{{json .Manifest.Digest}}'
+```
+
+Record the digest (`sha256:…`). The compose file pins the image by digest, never by tag.
+
+## 2. Compose with literal config
+
+```sh
+cd scripts
+pnpm exec tsx render-phala-compose.ts --image ghcr.io/<you>/mandate-enforcer --digest sha256:<digest> \
+  --spending <SPENDING> --control <CONTROL> --shop <SHOP> --out ../out/phase5/docker-compose.yml
+cd ..
+```
+
+Everything that is policy is literal in that file: the three accounts, `ENFORCER_ALLOW_BROADCAST`,
+the node address. The amount cap (1 CCD) and "pay_to = SHOP" are in the code, so the image digest
+covers them. Only `ENFORCER_TOKEN` comes from the encrypted env. Its **name** is measured (it is in
+`allowed_envs`), its value is not, and the value is an access secret, not policy.
+
+Bearer token, kept out of the chat and out of shell history:
+
+```sh
+printf 'ENFORCER_TOKEN=%s\n' "$(openssl rand -hex 24)" > out/phase5/enforcer.env
+```
+
+## 3. OS image
+
+```sh
+npx phala@1.2.7 os-images
+```
+
+Pick a dstack image **0.6.3 or newer** (the v1 guest API needs it). Note its name for `--image`.
+
+## 4. Deploy (you run this)
+
+The private key goes in through a silent prompt into this shell's environment only. The CLI reads
+`PRIVATE_KEY` when `--private-key` is omitted, so the key is never on a command line.
+
+```sh
+read -rs PRIVATE_KEY && export PRIVATE_KEY      # paste the fresh wallet's key, Enter (nothing shows)
+npx phala@1.2.7 deploy --kms base \
+  -n mandate-enforcer \
+  -c out/phase5/docker-compose.yml \
+  -e out/phase5/enforcer.env \
+  --image <dstack-0.6.x image name> \
+  --public-logs --public-sysinfo --public-tcbinfo \
+  --wait --json | tee out/phase5/deploy.json
+unset PRIVATE_KEY
+```
+
+The three `--public-*` flags are part of the compose hash, so they're set explicitly rather than
+left to defaults that could change. They keep logs, system info and attestation data public,
+which verification needs. The enforcer logs only public values.
+
+The CLI calls `KmsAuth.deployAndRegisterApp(deployer, disableUpgrades=false, allowAnyDevice=false,
+deviceId, composeHash)`: one Base transaction that deploys our `DstackApp` and allow-lists the first
+compose hash and device. `app_id` in the output **is** the `DstackApp` address (the JSON drops the
+`0x`).
+
+Untested option: `--no-pre-launch-script` would keep Phala's default pre-launch script out of
+`app-compose.json`, leaving less code to review. Phala's docs don't say what that script does for
+a public-image app. Try it only if the default deploy works and you want the smaller measurement.
+
+## 5. Check what was deployed (read-only; Claude can run these)
+
+```sh
+curl -s https://<enforcer-url>/keys > out/phase5/keys-1.json
+node -e 'const k=require("./out/phase5/keys-1.json");const h=require("crypto").createHash("sha256").update(k.app_compose).digest("hex");console.log(h===k.compose_hash?"compose hash OK":"MISMATCH",k.compose_hash)'
+cd scripts && pnpm exec tsx check-dstack-app.ts --app 0x<app_id> --compose-hash <compose_hash> \
+  --from-block <block of the deploy tx> --out ../out/phase5/dstack-app.json; cd ..
+```
+
+Expect `compose_hash_allowed_now: true`, `owner` = your fresh wallet, `implementation_version: 2`,
+and the events `Upgraded`, `DeviceAdded`, `ComposeHashAdded`, `OwnershipTransferred`, `Initialized`.
+Also check that the `/keys` signature chain recovers `kms_root_k256` from that report
+(`verifier/src/keychain.ts`).
+
+## 6. Freeze the contract's rules: `disableUpgrades()` (you run this)
+
+Until this is called, the owner can replace the `DstackApp` logic itself, not just the list. After
+it, the owner can still add and remove compose hashes (each one a public event), which STOP 5 needs.
+
+```sh
+cast call 0x<app_id> "owner()(address)" --rpc-url https://mainnet.base.org     # must be your wallet
+cast send 0x<app_id> "disableUpgrades()" --rpc-url https://mainnet.base.org --interactive
+```
+
+Then rerun the `check-dstack-app.ts` command from step 5: expect `upgrades_disabled: true` and a
+`UpgradesDisabled()` event. **Irreversible**, which is the point.
+
+Production answer (not for the hackathon): `transferOwnership(<Safe or timelock>)` after this, and
+updates through Phala's `--prepare-only` / `--commit` flow.
+
+## 7. Later updates (STOP 5): a new compose hash
+
+Simplest: the CLI does `addComposeHash` (and `addDevice` if the node changed) for you:
+
+```sh
+read -rs PRIVATE_KEY && export PRIVATE_KEY
+npx phala@1.2.7 deploy --cvm-id <cvm-id> -c out/phase5/docker-compose-v2.yml --wait --json
+unset PRIVATE_KEY
+```
+
+The same thing done by hand, so you see the exact transaction first:
+
+```sh
+npx phala@1.2.7 deploy --cvm-id <cvm-id> -c out/phase5/docker-compose-v2.yml --prepare-only --json   # prints compose_hash + commit token
+cast send 0x<app_id> "addComposeHash(bytes32)" 0x<new compose_hash> --rpc-url https://mainnet.base.org --interactive
+npx phala@1.2.7 deploy --cvm-id <cvm-id> --commit --token <commit token> --transaction-hash 0x<addComposeHash tx>
+```
+
+To block rollback to the old code afterwards: `cast send 0x<app_id> "removeComposeHash(bytes32)"
+0x<old compose_hash> --rpc-url https://mainnet.base.org --interactive`.
+
+Phala's docs say keys derive from `app_id`, not from the compose hash, so the spend and control keys
+should be the same after the update. STOP 5 checks that.
+
+## Trust assumptions this adds (for the README)
+
+- **DstackApp owner** (your fresh wallet) can allow new code. Every change is a public Base event.
+  After `disableUpgrades()` it can't change the rules.
+- **Phala's KmsAuth owner** (`0x3926…a663`) can upgrade `KmsAuth`, the contract the KMS asks at
+  boot. `disableUpgrades()` on our app doesn't constrain that.
+- **Phala's KMS** (attested; quote published in `kmsInfo()`) derives the keys.
+- No app epochs on this `DstackApp` version, so `app_epoch` is always 0 and there is no on-chain
+  way to rotate the app keys short of a new app.

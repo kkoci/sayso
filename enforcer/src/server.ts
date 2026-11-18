@@ -52,6 +52,9 @@ export function publicKeysView(d: AppDeps) {
     app_id: d.info.app_id,
     app_name: d.info.app_name,
     compose_hash: d.info.compose_hash,
+    // The exact app-compose.json the CVM booted with (public, measured). sha256(app_compose) must
+    // equal compose_hash; it holds the literal policy config (accounts, broadcast switch).
+    app_compose: d.info.app_compose,
     os_image_hash: d.info.os_image_hash,
     mr_aggregated: d.info.mr_aggregated,
     instance_id: d.info.instance_id,
