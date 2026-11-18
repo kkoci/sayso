@@ -26,6 +26,13 @@ function parts(t: Fx) {
 }
 const sha = (b: Buffer | Uint8Array) => createHash('sha256').update(b).digest('hex');
 
+describe('web-sdk version', () => {
+  it('is exactly 12.0.2 (the hash workaround and the tests below are written against it)', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../node_modules/@concordium/web-sdk/package.json', import.meta.url), 'utf8')) as { version: string };
+    expect(pkg.version).toBe('12.0.2');
+  });
+});
+
 describe('transaction hash = SHA-256(0x00 || signatures || header || payload)', () => {
   for (const t of txs) {
     it(`matches the node for ${t.tx_hash.slice(0, 16)}…`, () => {

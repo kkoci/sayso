@@ -30,7 +30,7 @@ importers:
   enforcer:
     dependencies:
       '@concordium/web-sdk':
-        specifier: ^12.0.2
+        specifier: 12.0.2
         version: 12.0.2(@protobuf-ts/runtime-rpc@2.11.1)(cbor2@1.12.0)
       '@hono/node-server':
         specifier: ^2.1.8
@@ -67,7 +67,7 @@ importers:
   scripts:
     dependencies:
       '@concordium/web-sdk':
-        specifier: ^12.0.2
+        specifier: 12.0.2
         version: 12.0.2(@protobuf-ts/runtime-rpc@2.11.1)(cbor2@1.12.0)
       '@mandate/receipt':
         specifier: workspace:*
@@ -86,7 +86,7 @@ importers:
   verifier:
     dependencies:
       '@concordium/web-sdk':
-        specifier: ^12.0.2
+        specifier: 12.0.2
         version: 12.0.2(@protobuf-ts/runtime-rpc@2.11.1)(cbor2@1.12.0)
       '@mandate/receipt':
         specifier: workspace:*
@@ -114,7 +114,7 @@ importers:
         specifier: 3.3.0
         version: 3.3.0(@concordium/web-sdk@12.0.2(@protobuf-ts/runtime-rpc@2.11.1)(cbor2@1.12.0))(@protobuf-ts/runtime-rpc@2.11.1)
       '@concordium/web-sdk':
-        specifier: ^12.0.2
+        specifier: 12.0.2
         version: 12.0.2(@protobuf-ts/runtime-rpc@2.11.1)(cbor2@1.12.0)
       '@mandate/receipt':
         specifier: workspace:*
