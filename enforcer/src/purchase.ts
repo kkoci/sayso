@@ -3,7 +3,7 @@
 // 1. verify the quote signature against SHOP's on-chain keys; check the quote names this mandate
 //    and fits it; run-1 hard caps (<= 1 CCD, pay_to == SHOP)
 // 2. build the purchase record and purchase_id
-// 3. build + sign the payment (SPENDING -> pay_to, memo = CBOR(purchase_id), expiry = tx_expiry),
+// 3. build + sign the payment (SPENDING -> pay_to, memo = CBOR text string of purchase_id hex, expiry = tx_expiry),
 //    signed with the spend key at key index 1, and hash it locally BEFORE sending anything
 // 4. stand-in reservation: CONTROL sends RegisterData(purchase_id || tx_hash), wait for finalization
 // 5. only then broadcast the payment and wait for finalization
@@ -18,7 +18,7 @@ import {
 } from '@concordium/web-sdk';
 import type { Hono } from 'hono';
 import {
-  buildPurchaseRecord, encodePurchaseMemo, hexToBytes, mandateId, purchaseId, quoteFitsMandate, quoteId,
+  buildPurchaseRecord, encodePurchaseMemo, idSignMessage, mandateId, purchaseId, quoteFitsMandate, quoteId,
   reservationStandinData, txExpiry, validateMandate, validateQuote,
   type Mandate, type Quote, type SpikeReceipt,
 } from '@mandate/receipt';
@@ -81,7 +81,7 @@ export class PurchaseError extends Error {
 /** Shop quote signature: Concordium account message signature over the 32 raw bytes of quote_id. */
 export async function verifyQuoteSignature(qid: string, sig: AccountTransactionSignature, shopInfo: AccountInfo): Promise<boolean> {
   try {
-    return await verifyMessageSignature(hexToBytes(qid), sig, shopInfo);
+    return await verifyMessageSignature(idSignMessage(qid), sig, shopInfo);
   } catch {
     return false;
   }

@@ -5,7 +5,7 @@ The receipt ties together the human's identity proof, the signed mandate, the sh
 an on-chain reservation, the payment, and a per-purchase attestation from an enforcer running in
 Intel TDX on Phala (dstack).
 
-Design: [`docs/spec-v1.1.md`](docs/spec-v1.1.md) (frozen). Spike results: [`SPIKES.md`](SPIKES.md).
+Design: [`docs/spec-v1.2.md`](docs/spec-v1.2.md) (frozen; supersedes v1.1). Spike results: [`SPIKES.md`](SPIKES.md).
 
 **Status: run 1, foundations and spikes.** Concordium testnet only. No mandate contract, agent or
 UI yet; the reservation is a `RegisterData` stand-in.
@@ -60,7 +60,7 @@ pnpm verify check-payment --receipt r.json
 
 Everything in this repository was written for the hackathon, starting 17 Nov 2026, except:
 
-- `docs/spec-v1.1.md`, the design written before build week;
+- `docs/spec-v1.1.md` and `docs/spec-v1.2.md`, the design (v1.2 folds in the spike findings);
 - third-party dependencies listed in the `package.json` files;
 - `simulator/` builds Phala's open-source dstack simulator from upstream source (Apache-2.0);
   only the Dockerfile and the socket paths in `simulator/dstack.toml` are ours.

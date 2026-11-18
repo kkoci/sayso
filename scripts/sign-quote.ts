@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { AccountAddress, buildAccountSigner, buildBasicAccountSigner, parseWallet, signMessage, verifyMessageSignature, type AccountSigner } from '@concordium/web-sdk';
-import { hexToBytes, quoteId, validateQuote, type Quote } from '@mandate/receipt';
+import { idSignMessage, quoteId, validateQuote, type Quote } from '@mandate/receipt';
 import { credential0, readJson, writeJson } from './lib.js';
 
 const { values } = parseArgs({ options: { quote: { type: 'string' }, shop: { type: 'string' }, 'key-file': { type: 'string' }, out: { type: 'string' } } });
@@ -35,9 +35,9 @@ function loadSigner(path: string): AccountSigner {
 
 const signer = loadSigner(values['key-file']);
 const qid = quoteId(quote);
-const signature = await signMessage(AccountAddress.fromBase58(values.shop), hexToBytes(qid), signer);
+const signature = await signMessage(AccountAddress.fromBase58(values.shop), idSignMessage(qid), signer);
 const shop = await credential0(values.shop);
-const ok = await verifyMessageSignature(hexToBytes(qid), signature, shop.info);
+const ok = await verifyMessageSignature(idSignMessage(qid), signature, shop.info);
 if (!ok) throw new Error("signature does not verify against SHOP's on-chain keys: wrong key file?");
 const out = values.out ?? values.quote.replace(/\.json$/, '.sig.json');
 writeJson(out, signature);

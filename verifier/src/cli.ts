@@ -2,11 +2,11 @@
 // Mandate verifier CLI. Standalone: never imports enforcer code, never touches the dstack socket,
 // never sends a transaction.
 //
-//   mandate-verify check-identity --mandate m.json --proof p.json [--verifier-url http://localhost:8080]
+//   mandate-verify check-identity --mandate m.json --proof p.json [--mandate-sig m.sig.json] [--verifier-url http://localhost:8080]
 //   mandate-verify check-payment  --receipt r.json
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import type { Mandate } from '@mandate/receipt';
+import type { AccountSignatureMap, Mandate } from '@mandate/receipt';
 import { grpcClient } from './chain.js';
 import { checkIdentity } from './identity.js';
 import { sdkIdentityChain } from './identity-chain.js';
@@ -28,6 +28,7 @@ const { values } = parseArgs({
   options: {
     mandate: { type: 'string' },
     proof: { type: 'string' },
+    'mandate-sig': { type: 'string' },
     receipt: { type: 'string' },
     'verifier-url': { type: 'string' },
     json: { type: 'boolean', default: false },
@@ -40,7 +41,8 @@ switch (cmd) {
     const mandate = JSON.parse(readFileSync(values.mandate, 'utf8')) as Mandate;
     const proof = readFileSync(values.proof, 'utf8');
     const chain = sdkIdentityChain(grpcClient(), { verifierUrl: values['verifier-url'] });
-    print(await checkIdentity(mandate, proof, chain), values.json);
+    const sig = values['mandate-sig'] ? (JSON.parse(readFileSync(values['mandate-sig'], 'utf8')) as AccountSignatureMap) : undefined;
+    print(await checkIdentity(mandate, proof, chain, sig), values.json);
     break;
   }
   case 'check-payment': {

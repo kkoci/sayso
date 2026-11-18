@@ -1,7 +1,8 @@
 // Real chain access for the identity check: Concordium web-sdk (same Rust verification code as
 // web3id-verifier, compiled to wasm), or a locally run `concordium/web3id-verifier` service.
 import {
-  AccountAddress, BlockHash, CredentialRegistrationId, VerifiablePresentation, getPublicData, type ConcordiumGRPCClient,
+  AccountAddress, BlockHash, CredentialRegistrationId, VerifiablePresentation, getPublicData, verifyMessageSignature,
+  type ConcordiumGRPCClient,
 } from '@concordium/web-sdk';
 import { verifyPresentation } from '@concordium/web-sdk/wasm';
 import type { IdentityChain, VerifiedRequest } from './identity.js';
@@ -23,6 +24,11 @@ export function sdkIdentityChain(grpc: ConcordiumGRPCClient, opts: { verifierUrl
       }
       const globalContext = await grpc.getCryptographicParameters(bh);
       return verifyPresentation(presentation, globalContext, publicData.map((d) => d.inputs)) as VerifiedRequest;
+    },
+
+    async verifyAccountMessage(account, message, signature, block) {
+      const ai = await grpc.getAccountInfo(AccountAddress.fromBase58(account), BlockHash.fromHexString(block));
+      return verifyMessageSignature(message, signature, ai);
     },
 
     async accountOfCredential(credIdHex, block) {

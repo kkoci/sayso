@@ -27,7 +27,7 @@ const purchase = buildPurchaseRecord(mandate, mid, quote, qid);
 const pid = purchaseId(purchase);
 const txHash = 'ab'.repeat(32);
 const vectors = {
-  description: 'Mandate receipt spec v1.1 test vectors. Hash = SHA-256(domain || 0x00 || JCS(object)).',
+  description: 'Mandate receipt spec v1.2 test vectors. Hash = SHA-256(domain || 0x00 || JCS(object)).',
   inputs: { mandate, quote, purchase_record: purchase, tx_hash: txHash, spend_key: mandate.enforcer.spend_key },
   expected: {
     mandate_id: mid,

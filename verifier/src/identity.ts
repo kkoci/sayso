@@ -1,6 +1,6 @@
 // Spec check 2: identity proof verifies, challenge = mandate_id, its credential belongs to
 // principal_account on-chain, and it shows exactly required_proof.
-import { mandateId, requiredStatements, validateMandate, type Mandate } from '@mandate/receipt';
+import { idSignMessage, mandateId, requiredStatements, validateMandate, type AccountSignatureMap, type Mandate } from '@mandate/receipt';
 import { CheckRunner, type Verdict } from './verdict.js';
 import { networkName } from './chain.js';
 
@@ -18,6 +18,8 @@ export interface IdentityChain {
   verifyPresentation(presentationJson: string, network: 'Testnet', block: string): Promise<VerifiedRequest>;
   /** Address of the account holding this credential at `block`, or null if none. */
   accountOfCredential(credIdHex: string, block: string): Promise<string | null>;
+  /** True if `signature` is a valid signMessage signature by `account`'s keys at `block` over `message`. */
+  verifyAccountMessage(account: string, message: Uint8Array, signature: AccountSignatureMap, block: string): Promise<boolean>;
 }
 
 const CRED_DID = /^did:ccd:(testnet|mainnet):cred:([0-9a-f]{96})$/;
@@ -30,7 +32,12 @@ function normaliseStatement(s: unknown): string {
   return JSON.stringify(Object.keys(copy).sort().reduce<Record<string, unknown>>((acc, k) => ((acc[k] = copy[k]), acc), {}));
 }
 
-export async function checkIdentity(mandate: Mandate, presentationJson: string, chain: IdentityChain): Promise<Verdict> {
+/**
+ * `mandateSignature`, when given, is the principal's signMessage signature over the 32 raw bytes of
+ * mandate_id (spec v1.2). It is checked as part of check 1 against the principal's keys at the
+ * same block. Without it, check 1 covers only the mandate's form.
+ */
+export async function checkIdentity(mandate: Mandate, presentationJson: string, chain: IdentityChain, mandateSignature?: AccountSignatureMap): Promise<Verdict> {
   return new CheckRunner().run(async (r: CheckRunner) => {
     try {
       validateMandate(mandate);
@@ -40,6 +47,18 @@ export async function checkIdentity(mandate: Mandate, presentationJson: string, 
     const mid = mandateId(mandate);
     const network = networkName(mandate.network);
     const block = await chain.block();
+
+    // 1 (partial, no on-chain mandate record in run 1). Principal's signature over mandate_id.
+    if (mandateSignature !== undefined) {
+      let ok = false;
+      try {
+        ok = await chain.verifyAccountMessage(mandate.principal_account, idSignMessage(mid), mandateSignature, block);
+      } catch {
+        ok = false;
+      }
+      r.require(ok, '1', "mandate signature does not verify against the principal account's keys");
+      r.pass('1', 'mandate signed by the principal account');
+    }
 
     // 2a. The proof verifies cryptographically.
     let verified: VerifiedRequest;

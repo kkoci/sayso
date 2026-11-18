@@ -1,10 +1,11 @@
 // check-payment for run-1 receipts (SpikeReceipt: a RegisterData stand-in instead of a contract
 // reservation). Check numbers follow the spec's "Verifier checks" table; 7 is the stand-in.
 //
-// Not checked in run 1 (no contract, no badge, no mandate signature yet): 1 (on-chain mandate
-// record and signature), 2 (identity: see check-identity), 3 (agent badge), 11 (mandate status).
+// Not checked in run 1 (no contract, no badge): 1 is partial (the principal's mandate signature is
+// checked when the receipt carries one; there is no on-chain mandate record yet), 2 (identity: see
+// check-identity), 3 (agent badge), 11 (mandate status).
 import {
-  buildPurchaseRecord, decodePurchaseMemo, mandateId, parseReservationStandinData, parseTimestamp, purchaseId,
+  buildPurchaseRecord, decodePurchaseMemo, idSignMessage, mandateId, parseReservationStandinData, parseTimestamp, purchaseId,
   quoteFitsMandate, quoteId, reportData, toHex, validateMandate, validateQuote,
   type SpikeReceipt,
 } from '@mandate/receipt';
@@ -55,6 +56,7 @@ export async function checkPayment(receipt: SpikeReceipt, chain: PaymentChain): 
     r.require(resBlock.finalized, '7', 'reservation block is not finalized');
     const res = await chain.txAt(receipt.reservation.block, receipt.reservation.index);
     r.require(res && res.hashFromNode === receipt.reservation.tx, '7', 'no such reservation transaction at the recorded block position');
+    r.require(res.blockItemKind === 'accountTransaction', '7', `reservation is a ${res.blockItemKind} block item, not a plain v0 account transaction`);
     r.require((await chain.finalizedIn(res.hashFromNode)) === receipt.reservation.block, '7', 'reservation is not finalized in the recorded block');
     r.require(res.sender === mandate.enforcer.control_account, '7', `reservation was sent by ${res.sender}, not the mandate's control account`);
     r.require(res.payload.kind === 'registerData', '7', 'reservation is not a RegisterData transaction');
@@ -67,6 +69,24 @@ export async function checkPayment(receipt: SpikeReceipt, chain: PaymentChain): 
     r.require(anchored.purchaseId === pid, '7', 'reservation is for a different purchase');
     r.pass('7', `reservation ${res.hashFromNode} from CONTROL commits to this purchase_id and tx_hash ${anchored.txHash.slice(0, 16)}…`);
 
+    // 1 (partial). Principal's signature over mandate_id (signMessage over the 32 raw bytes),
+    //    checked against the principal's keys at the reservation block. Run-1 receipts may carry
+    //    none (empty string); then check 1 is reported as not run.
+    if (typeof receipt.mandate_signature === 'string') {
+      r.require(receipt.mandate_signature === '', '1', 'mandate_signature must be an account signature map or empty');
+      r.pass('1', 'NOT RUN: receipt carries no mandate signature (run 1); no on-chain mandate record yet');
+    } else {
+      const principalAtRes = await chain.accountInfo(mandate.principal_account, receipt.reservation.block);
+      let ok = false;
+      try {
+        ok = await verifyMessageSignature(idSignMessage(mid), receipt.mandate_signature, principalAtRes);
+      } catch {
+        ok = false;
+      }
+      r.require(ok, '1', "mandate signature does not verify against the principal account's keys at the reservation block");
+      r.pass('1', 'mandate signed by the principal account (no on-chain mandate record yet)');
+    }
+
     // 4. Shop account listed, quote names this mandate, pay_to = merchant, quote signature verifies
     //    against the shop's keys at the reservation block.
     r.require(mandate.merchants.includes(quote.merchant), '4', 'shop is not listed in the mandate');
@@ -75,7 +95,7 @@ export async function checkPayment(receipt: SpikeReceipt, chain: PaymentChain): 
     const shopAtRes = await chain.accountInfo(quote.merchant, receipt.reservation.block);
     let quoteSigOk = false;
     try {
-      quoteSigOk = await verifyMessageSignature(Buffer.from(qid, 'hex'), receipt.quote_signature, shopAtRes);
+      quoteSigOk = await verifyMessageSignature(idSignMessage(qid), receipt.quote_signature, shopAtRes);
     } catch {
       quoteSigOk = false;
     }
@@ -92,6 +112,7 @@ export async function checkPayment(receipt: SpikeReceipt, chain: PaymentChain): 
     r.require(payBlock.finalized, '8', 'payment block is not finalized');
     const pay = await chain.txAt(receipt.payment.block, receipt.payment.index);
     r.require(pay && pay.hashFromNode === receipt.payment.tx, '8', 'no such payment transaction at the recorded block position');
+    r.require(pay.blockItemKind === 'accountTransaction', '8', `payment is a ${pay.blockItemKind} block item; only a plain v0 transfer with memo is accepted (sponsored transactions are rejected)`);
     r.require((await chain.finalizedIn(pay.hashFromNode)) === receipt.payment.block, '8', 'payment is not finalized in the recorded block');
     r.require(pay.hashFromNode === anchored.txHash, '8', 'this payment is not the one the reservation committed to (hash differs from the committed tx_hash)');
     r.require(pay.hashLocal === pay.hashFromNode, '8', 'payment hash does not recompute from its contents');

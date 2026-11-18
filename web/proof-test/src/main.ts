@@ -1,6 +1,6 @@
 import { detectConcordiumProvider, type WalletApi } from '@concordium/browser-wallet-api-helpers';
 import type { CredentialStatements } from '@concordium/web-sdk';
-import { formatTimestamp, mandateId, requiredStatements, toHex, validateMandate, type Mandate } from '@mandate/receipt';
+import { formatTimestamp, mandateId, requiredStatements, toHex, validateMandate, walletSignMessageObject, type Mandate } from '@mandate/receipt';
 import { sha256 } from '@noble/hashes/sha2.js';
 import fixture from '../../../fixtures/mandate.example.json';
 
@@ -83,11 +83,28 @@ btn('lock').onclick = () => {
   locked = { mandate: m, id: mandateId(m) };
   mandateBox.readOnly = true;
   btn('lock').disabled = true;
-  for (const id of ['dlMandate', 'prove', 'proveWrong']) btn(id).disabled = false;
+  for (const id of ['dlMandate', 'signMandate', 'prove', 'proveWrong']) btn(id).disabled = false;
 };
 
 btn('dlMandate').onclick = () => {
   if (locked) download('m.json', JSON.stringify(locked.mandate, null, 2) + '\n');
+};
+
+// Principal signs the mandate: signMessage over the 32 raw bytes of mandate_id (spec v1.2). The
+// { data, schema } form makes the wallet sign the bytes of `data`, not the hex text.
+btn('signMandate').onclick = async () => {
+  if (!provider || !locked || !account) return alert('Connect the wallet and lock the mandate first.');
+  if (account !== locked.mandate.principal_account) {
+    return alert(`Select the principal (${locked.mandate.principal_account}) in the wallet first; the wallet has ${account}.`);
+  }
+  $('signStatus').textContent = 'Waiting for the wallet to sign mandate_id...';
+  try {
+    const sig = await provider.signMessage(account, walletSignMessageObject(locked.id));
+    $('signStatus').textContent = `Signed by ${account}. Download it and save as out/identity/m.sig.json.`;
+    download('m.sig.json', JSON.stringify(sig, null, 2) + '\n');
+  } catch (e) {
+    $('signStatus').textContent = `Wallet error: ${(e as Error)?.message ?? String(e)}`;
+  }
 };
 
 async function prove(challenge: string, wrong: boolean) {

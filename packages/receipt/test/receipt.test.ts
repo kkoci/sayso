@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DOMAIN, EncodingError, REPORT_DATA_MAX_BYTES, buildPurchaseRecord, decodePurchaseMemo, encodePurchaseMemo,
   formatTimestamp, isTimestamp, jcs, mandateId, parseReservationStandinData, purchaseId, quoteFitsMandate,
-  quoteId, reportData, reservationStandinData, toHex, txExpiry,
+  quoteId, reportData, reservationStandinData, toHex, txExpiry, idSignMessage, walletSignMessageObject, ID_SIGN_SCHEMA_BASE64,
   type Mandate, type PurchaseRecord, type Quote,
 } from '../src/index.js';
 
@@ -166,11 +166,36 @@ describe('encoding rules', () => {
 });
 
 describe('memo', () => {
-  it('is a 34-byte CBOR byte string and round-trips', () => {
-    const memo = encodePurchaseMemo(vectors.expected.purchase_id!);
-    expect(memo.length).toBe(34);
-    expect(decodePurchaseMemo(memo)).toBe(vectors.expected.purchase_id);
+  const pid = vectors.expected.purchase_id!;
+  it('is a 66-byte CBOR text string of the lowercase hex purchase_id and round-trips', () => {
+    const memo = encodePurchaseMemo(pid);
+    expect(memo.length).toBe(66);
+    // Independent construction: CBOR major type 3 (text), 1-byte length 0x40 = 64.
+    expect(toHex(memo)).toBe('7840' + Buffer.from(pid, 'ascii').toString('hex'));
+    expect(decodePurchaseMemo(memo)).toBe(pid);
+  });
+  it('rejects anything but the canonical form', () => {
+    const memo = encodePurchaseMemo(pid);
     expect(() => decodePurchaseMemo(memo.subarray(1))).toThrow();
+    expect(() => decodePurchaseMemo(Uint8Array.from([...memo, 0]))).toThrow();
+    // v1.1 form: CBOR byte string of the 32 raw bytes.
+    expect(() => decodePurchaseMemo(Uint8Array.from([0x58, 0x20, ...Buffer.from(pid, 'hex')]))).toThrow();
+    // Uppercase hex text.
+    expect(() => decodePurchaseMemo(Uint8Array.from([0x78, 0x40, ...Buffer.from(pid.toUpperCase(), 'ascii')]))).toThrow(/lowercase/);
+    // Same text with a non-minimal CBOR length (0x79 0x00 0x40).
+    expect(() => decodePurchaseMemo(Uint8Array.from([0x79, 0x00, 0x40, ...Buffer.from(pid, 'ascii')]))).toThrow();
+    expect(() => encodePurchaseMemo(pid.toUpperCase())).toThrow();
+  });
+});
+
+describe('id signatures', () => {
+  it('signs the 32 raw bytes of the id; the wallet object carries the same bytes as hex', () => {
+    const qid = vectors.expected.quote_id!;
+    expect(toHex(idSignMessage(qid))).toBe(qid);
+    expect(idSignMessage(qid).length).toBe(32);
+    expect(walletSignMessageObject(qid)).toEqual({ data: qid, schema: ID_SIGN_SCHEMA_BASE64 });
+    expect(Buffer.from(ID_SIGN_SCHEMA_BASE64, 'base64').toString('hex')).toBe('1e20000000');
+    expect(() => idSignMessage(qid.slice(2))).toThrow();
   });
 });
 
@@ -206,5 +231,19 @@ describe('required statements', () => {
       { type: 'AttributeInRange', attributeTag: 'dob', lower: '18000101', upper: '20081126' },
       { type: 'AttributeInSet', attributeTag: 'countryOfResidence', set: ['GB'] },
     ]);
+  });
+  it('age cutoff depends only on the UTC date of not_before, never on today', async () => {
+    const { requiredStatements, ageCutoff } = await import('../src/index.js');
+    // Same UTC date, different times: same statement.
+    const a = requiredStatements({ ...mandate, not_before: '2026-11-25T00:00:00Z' });
+    const b = requiredStatements({ ...mandate, not_before: '2026-11-25T23:59:59Z' });
+    expect(a).toEqual(b);
+    // Different not_before date: different cutoff. Far-future not_before is not clamped to today.
+    expect(ageCutoff('2030-01-31T12:00:00Z', 18)).toBe('20120201');
+    expect(ageCutoff('2026-12-31T12:00:00Z', 18)).toBe('20090101');
+    // Someone born exactly 18 years before not_before is inside [lower, upper): upper is exclusive.
+    const upper = ageCutoff('2026-11-25T12:00:00Z', 18);
+    expect('20081125' < upper).toBe(true);
+    expect('20081126' < upper).toBe(false);
   });
 });

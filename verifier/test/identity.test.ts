@@ -20,10 +20,21 @@ function fakeChain(req: Partial<VerifiedRequest> & { throws?: string } = {}): Id
       };
     },
     accountOfCredential: async (cred) => (cred === CRED_A ? mandate.principal_account : cred === CRED_B ? PRINCIPAL_B : null),
+    // Fake: a "signature" is valid iff it is {0:{0:"good"}} by the principal over mandate_id.
+    verifyAccountMessage: async (acct, msg, sig) =>
+      acct === mandate.principal_account && Buffer.from(msg).toString('hex') === MID && sig[0]?.[0] === 'good',
   };
 }
 
 describe('check-identity', () => {
+  it('checks the principal mandate signature when one is given (check 1)', async () => {
+    const ok = await checkIdentity(mandate, '{}', fakeChain(), { 0: { 0: 'good' } });
+    expect(ok.result).toBe('AUTHORISED');
+    expect(ok.checks[0]).toMatchObject({ check: '1', ok: true });
+    const bad = await checkIdentity(mandate, '{}', fakeChain(), { 0: { 0: 'bad' } });
+    expect(bad).toMatchObject({ result: 'NOT_AUTHORISED', check: '1' });
+  });
+
   it('passes for a proof from the principal on the principal\'s mandate', async () => {
     const v = await checkIdentity(mandate, '{}', fakeChain());
     expect(v.result).toBe('AUTHORISED');

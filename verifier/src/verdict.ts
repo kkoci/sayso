@@ -1,4 +1,4 @@
-/** Verifier output. `check` is the spec's check number (docs/spec-v1.1.md "Verifier checks"). */
+/** Verifier output. `check` is the spec's check number (docs/spec-v1.2.md "Verifier checks"). */
 export type Verdict =
   | { result: 'AUTHORISED'; checks: CheckResult[] }
   | { result: 'NOT_AUTHORISED'; check: string; reason: string; checks: CheckResult[] };

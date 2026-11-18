@@ -17,6 +17,13 @@ export type ChainPayload =
 export interface ChainTx {
   /** Position in the block (order of GetBlockItems). */
   index: number;
+  /**
+   * Block item kind as the node reports it. Only "accountTransaction" (a plain v0 account
+   * transaction) is decoded. Anything else, including sponsored `accountTransactionV1` items,
+   * is listed with an empty sender, no signatures and payload kind "other", so a check that
+   * points at it fails with a clear reason instead of a position mismatch (spec v1.2, Q9.12).
+   */
+  blockItemKind: string;
   hashFromNode: string;
   hashLocal: string;
   sender: string;
@@ -35,7 +42,7 @@ interface RawClient {
 }
 interface RawBlockItem {
   hash?: { value: Uint8Array };
-  blockItem: { oneofKind: string; accountTransaction?: RawAccountTx };
+  blockItem: { oneofKind: string | undefined; accountTransaction?: RawAccountTx };
 }
 interface RawAccountTx {
   signature?: { signatures: Record<number, { signatures: Record<number, { value: Uint8Array }> }> };
@@ -124,7 +131,15 @@ export async function getBlockAccountTransactions(grpc: ConcordiumGRPCClient, bl
   let index = 0;
   for await (const item of raw.getBlockItems(input).responses) {
     const i = index++;
-    if (item.blockItem.oneofKind !== 'accountTransaction' || !item.blockItem.accountTransaction) continue;
+    const kind = item.blockItem.oneofKind ?? 'unknown';
+    if (kind !== 'accountTransaction' || !item.blockItem.accountTransaction) {
+      out.push({
+        index: i, blockItemKind: kind, hashFromNode: Buffer.from(item.hash!.value).toString('hex'), hashLocal: '',
+        sender: '', nonce: 0n, energy: 0n, expiry: 0n, signature: {}, signDigest: new Uint8Array(),
+        payload: { kind: 'other', oneofKind: kind },
+      });
+      continue;
+    }
     const tx = item.blockItem.accountTransaction;
     const h = tx.header!;
     const signature: AccountTransactionSignature = {};
@@ -141,6 +156,7 @@ export async function getBlockAccountTransactions(grpc: ConcordiumGRPCClient, bl
     }
     out.push({
       index: i,
+      blockItemKind: kind,
       hashFromNode: Buffer.from(item.hash!.value).toString('hex'),
       hashLocal,
       sender: AccountAddress.toBase58(AccountAddress.fromBuffer(ab(h.sender!.value))),

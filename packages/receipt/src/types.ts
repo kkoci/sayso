@@ -1,4 +1,4 @@
-// Types for every object in docs/spec-v1.1.md.
+// Types for every object in docs/spec-v1.2.md.
 // Encoding rules (spec "Encoding rules"):
 //   hex: lowercase, no 0x; times: RFC 3339 UTC whole seconds; amounts: decimal strings
 //   in the token's smallest unit; no floats anywhere.

@@ -1,5 +1,5 @@
 {
-  "description": "Mandate receipt spec v1.1 test vectors. Hash = SHA-256(domain || 0x00 || JCS(object)).",
+  "description": "Mandate receipt spec v1.2 test vectors. Hash = SHA-256(domain || 0x00 || JCS(object)).",
   "inputs": {
     "mandate": {
       "v": 1,
@@ -77,7 +77,7 @@
     "mandate_id": "3a8ad7b631ea70591950348e6cbd2c169e589bcb6d2759debc07d9f9c973b3d1",
     "quote_id": "523887249da37c8438255b48293b9ed8e2fd3e4ff7e482d2c8d433a4de0bd15f",
     "purchase_id": "9a4c8a4f586df0f7b113451a4679f26fb70077db9d6ccf14819d08a7e47ba8fd",
-    "memo": "58209a4c8a4f586df0f7b113451a4679f26fb70077db9d6ccf14819d08a7e47ba8fd",
+    "memo": "784039613463386134663538366466306637623131333435316134363739663236666237303037376462396436636366313438313964303861376534376261386664",
     "report_data": "0da5c41dc927a9b900bd096798fbb6550e1f36f8d6782810ce67c41f8da2ef079472705a1c27d5f093e4dda2a0114a1e3d2954567fe17cd4753721444a92a4c6"
   }
 }

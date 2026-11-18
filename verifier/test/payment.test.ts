@@ -10,7 +10,7 @@ import {
 } from '@concordium/web-sdk';
 import {
   buildPurchaseRecord, encodePurchaseMemo, formatTimestamp, hexToBytes, mandateId, purchaseId, quoteId, reportData,
-  reservationStandinData, toHex, type Mandate, type Quote, type SpikeReceipt,
+  idSignMessage, reservationStandinData, toHex, type Mandate, type Quote, type SpikeReceipt,
 } from '@mandate/receipt';
 import type { ChainPayload, ChainTx } from '../src/blockitems.js';
 import { checkPayment, type PaymentChain } from '../src/payment.js';
@@ -20,7 +20,7 @@ const A = {
   control: '3LJ1gLe2K1fxnVr66YbkBijJLYGBSp3wmV8VadGzb1TzcXNtAV',
   shop: '3ToxVdqkGnpa78tpGX8g96P6Qr7Mh8mzoxUF4GjfELppvEgeDe',
 };
-const K = { owner: '01'.repeat(32), spend: '02'.repeat(32), controlOwner: '03'.repeat(32), control: '04'.repeat(32), shop: '05'.repeat(32) };
+const K = { owner: '01'.repeat(32), spend: '02'.repeat(32), controlOwner: '03'.repeat(32), control: '04'.repeat(32), shop: '05'.repeat(32), principal: '06'.repeat(32), stranger: '07'.repeat(32) };
 const pub = async (s: string) => toHex(await ed.getPublicKeyAsync(hexToBytes(s)));
 const signerAt = (seed: string, keyIndex: number): AccountSigner => ({
   getSignatureCount: () => 1n,
@@ -41,7 +41,7 @@ async function toChainTx(signable: Transaction.Signable, signer: AccountSigner, 
   // Chain hash: SHA-256 over the serialized block item (kind byte included).
   const hash = createHash("sha256").update(Transaction.serializeBlockItem(f)).digest("hex");
   return {
-    index, hashFromNode: hash, hashLocal: hash, sender: AccountAddress.toBase58(f.header.sender), nonce: f.header.nonce.value,
+    index, blockItemKind: 'accountTransaction', hashFromNode: hash, hashLocal: hash, sender: AccountAddress.toBase58(f.header.sender), nonce: f.header.nonce.value,
     energy: f.header.energyAmount.value, expiry: f.header.expiry.expiryEpochSeconds, signature: f.signature,
     signDigest: AccountTransactionV0.signDigest(f), payload,
   };
@@ -92,7 +92,15 @@ async function world() {
     [A.spending]: { 0: await pub(K.owner), 1: await pub(K.spend) },
     [A.control]: { 0: await pub(K.controlOwner), 1: await pub(K.control) },
     [A.shop]: { 0: await pub(K.shop) },
+    [mandate.principal_account]: { 0: await pub(K.principal) },
   };
+  const mandateSig = (seed: string) => signMessage(AccountAddress.fromBase58(mandate.principal_account), idSignMessage(mid), buildBasicAccountSigner(seed));
+  // A sponsored (accountTransactionV1) payment, as the reader lists it: kind only, not decoded.
+  const sponsored: ChainTx = {
+    index: 0, blockItemKind: 'accountTransactionV1', hashFromNode: pay.hashFromNode, hashLocal: '', sender: '', nonce: 0n,
+    energy: 0n, expiry: 0n, signature: {}, signDigest: new Uint8Array(), payload: { kind: 'other', oneofKind: 'accountTransactionV1' },
+  };
+  blocks['b4'.repeat(32)] = { height: 104n, time: T0 + 10, txs: [sponsored] };
   const chain: PaymentChain = {
     block: async (h) => ({ hash: h, height: blocks[h]!.height, time: blocks[h]!.time, finalized: true }),
     txAt: async (b, i) => blocks[b]?.txs.find((t) => t.index === i) ?? null,
@@ -111,7 +119,7 @@ async function world() {
     attestation: { quote: attestation, event_log: '', collateral: '', report_data: toHex(rd), spend_key: mandate.enforcer.spend_key },
     attestation_checked_at: formatTimestamp(T0 + 12),
   };
-  return { receipt, chain, otherQuote, sigOf, handMade, keys };
+  return { receipt, chain, otherQuote, sigOf, handMade, keys, mandateSig };
 }
 
 describe('check-payment', () => {
@@ -149,6 +157,22 @@ describe('check-payment', () => {
     keys[A.spending] = { 0: keys[A.spending]![0]!, 1: keys[A.spending]![0]! };
     const v = await checkPayment(receipt, chain);
     expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '9' });
+  });
+
+  it('a mandate signed by the principal passes check 1; signed by another key fails check 1', async () => {
+    const { receipt, chain, mandateSig } = await world();
+    const good = await checkPayment({ ...receipt, mandate_signature: await mandateSig(K.principal) }, chain);
+    expect(good.result, JSON.stringify(good)).toBe('AUTHORISED');
+    expect(good.checks.find((c) => c.check === '1')?.detail).toMatch(/signed by the principal/);
+    expect(await checkPayment({ ...receipt, mandate_signature: await mandateSig(K.stranger) }, chain)).toMatchObject({ result: 'NOT_AUTHORISED', check: '1' });
+    expect(await checkPayment({ ...receipt, mandate_signature: 'junk' }, chain)).toMatchObject({ result: 'NOT_AUTHORISED', check: '1' });
+  });
+
+  it('a sponsored (accountTransactionV1) payment is rejected at check 8', async () => {
+    const { receipt, chain } = await world();
+    const v = await checkPayment({ ...receipt, payment: { tx: receipt.payment.tx, block: 'b4'.repeat(32), index: 0 } }, chain);
+    expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '8' });
+    expect((v as { reason: string }).reason).toMatch(/sponsored/);
   });
 
   it('attestation over different report data fails check 10', async () => {
