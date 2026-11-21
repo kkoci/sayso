@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DOMAIN, EncodingError, REPORT_DATA_MAX_BYTES, buildPurchaseRecord, decodePurchaseMemo, encodePurchaseMemo,
   formatTimestamp, isTimestamp, jcs, mandateId, parseReservationStandinData, purchaseId, quoteFitsMandate,
@@ -245,5 +245,52 @@ describe('required statements', () => {
     const upper = ageCutoff('2026-11-25T12:00:00Z', 18);
     expect('20081125' < upper).toBe(true);
     expect('20081126' < upper).toBe(false);
+  });
+  it('not_before 2026-11-21: upper 20081122; born 2008-11-21 passes, 2008-11-22 fails', async () => {
+    const { ageCutoff } = await import('../src/index.js');
+    const upper = ageCutoff('2026-11-21T09:00:00Z', 18);
+    expect(upper).toBe('20081122');
+    const passes = (dob: string) => '18000101' <= dob && dob < upper;
+    expect(passes('20081121')).toBe(true);
+    expect(passes('20081122')).toBe(false);
+    expect(passes('19900101')).toBe(true);
+  });
+  it('29 February birthday turns 18 on 1 March in a non-leap year', async () => {
+    const { ageCutoff } = await import('../src/index.js');
+    const passes = (nb: string, dob: string) => dob < ageCutoff(nb, 18);
+    // Born 2008-02-29 (leap). 2026 is not a leap year.
+    expect(ageCutoff('2026-02-28T12:00:00Z', 18)).toBe('20080229');
+    expect(passes('2026-02-28T12:00:00Z', '20080229')).toBe(false);
+    expect(passes('2026-02-28T12:00:00Z', '20080228')).toBe(true);
+    expect(ageCutoff('2026-03-01T12:00:00Z', 18)).toBe('20080302');
+    expect(passes('2026-03-01T12:00:00Z', '20080229')).toBe(true);
+    expect(passes('2026-03-01T12:00:00Z', '20080301')).toBe(true);
+    expect(passes('2026-03-01T12:00:00Z', '20080302')).toBe(false);
+    // not_before on 29 Feb, target year not leap: 2010-02-29 doesn't exist, upper is 1 March.
+    expect(ageCutoff('2028-02-29T12:00:00Z', 18)).toBe('20100301');
+    expect(passes('2028-02-29T12:00:00Z', '20100228')).toBe(true);
+    expect(passes('2028-02-29T12:00:00Z', '20100301')).toBe(false);
+    // Both leap: plain plus one day.
+    expect(ageCutoff('2028-02-29T12:00:00Z', 20)).toBe('20080301');
+    // The upper bound is always a real calendar date (the wallet sees it).
+    for (const nb of ['2026-02-28', '2026-03-01', '2028-02-28', '2028-02-29', '2026-12-31', '2027-01-01']) {
+      const u = ageCutoff(`${nb}T00:00:00Z`, 18);
+      const d = new Date(`${u.slice(0, 4)}-${u.slice(4, 6)}-${u.slice(6)}T00:00:00Z`);
+      expect(d.toISOString().slice(0, 10).replaceAll('-', '')).toBe(u);
+    }
+  });
+  it('statement is a pure function of the mandate: same output whatever today is', async () => {
+    const { requiredStatements } = await import('../src/index.js');
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-11-19T10:00:00Z'));
+      const a = JSON.stringify(requiredStatements(mandate));
+      vi.setSystemTime(new Date('2031-06-01T23:00:00Z'));
+      const b = JSON.stringify(requiredStatements(mandate));
+      expect(a).toBe(b);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(() => requiredStatements({ ...mandate, not_before: 'nope' })).toThrow();
   });
 });
