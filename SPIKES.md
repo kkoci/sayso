@@ -269,6 +269,22 @@ all. MORNING.md gives two variants: an env value change, and a harmless compose-
     purchases the enforcer didn't build. `/keys` now includes `app_compose`, so anyone can check
     sha256(app_compose) = compose_hash and read the literal policy config. On the simulator the two
     don't match because its Info is canned; check on Phala.
+18. **Age cutoff on a leap day (21 Nov).** v1.2 says "cutoff from `not_before` (UTC date)" but not
+    how 29 February works. The code used to add the day first and then take the years off, so on
+    not_before 2026-02-28 someone born 2008-02-29 already passed. It now takes the years off first,
+    then adds one day: upper (exclusive) = (not_before date minus N years) plus 1 day. A 29 Feb
+    birthday turns 18 on 1 March in a non-leap year. Every other date gives the same upper as
+    before (fixture: 20081126, unchanged). The spec should state the rule in one line.
+19. **Fixture addresses are placeholders on purpose (21 Nov).** `fixtures/mandate.example.json`
+    (principal `35G83k…`, spending `3Cn4s3…`, control `3LJ1gL…`, shop `3ToxVd…`) feeds
+    `vectors.json` and the tests, so changing it would change every vector ID. The proof page now
+    overlays spending, control and merchants from the git-ignored `out/accounts.json`; the
+    principal still comes from the connected wallet. `make-fixtures.ts` builds the purchase
+    mandate from real addresses separately.
+20. **Product renamed to Sayso (21 Nov), user-facing text only.** Unchanged: the `mandate` object
+    and its fields, the `mandate/v1/...` domains, `@mandate/*` packages, vectors. Also unchanged,
+    for you to decide before the first deploy: the image and CVM name `mandate-enforcer`
+    (`docs/phala-deploy.md`), the `mandate-verify` CLI name, and the vectors' description string.
 
 ## Spike 4. Registering an agent badge on testnet (CIS-8004)
 
