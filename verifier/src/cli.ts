@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Mandate verifier CLI. Standalone: never imports enforcer code, never touches the dstack socket,
+// Sayso verifier CLI. Standalone: never imports enforcer code, never touches the dstack socket,
 // never sends a transaction.
 //
 //   mandate-verify check-identity --mandate m.json --proof p.json [--mandate-sig m.sig.json] [--verifier-url http://localhost:8080]

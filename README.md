@@ -1,6 +1,8 @@
-# Mandate
+# Sayso
 
-A shop can check for itself that an AI agent was allowed to make one exact purchase.
+Sayso (formerly Mandate). The mandate is the core primitive.
+
+With Sayso, a shop can check for itself that an AI agent was allowed to make one exact purchase.
 The receipt ties together the human's identity proof, the signed mandate, the shop's signed quote,
 an on-chain reservation, the payment, and a per-purchase attestation from an enforcer running in
 Intel TDX on Phala (dstack).
