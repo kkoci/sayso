@@ -1,4 +1,14 @@
-# Morning: what needs you (18 Nov 2026)
+# Morning: what needs you (18 Nov 2026, edited 21 Nov)
+
+## Summary of the 21 Nov run
+
+1. Changed: product renamed to Sayso (user-facing text only), age cutoff now handles 29 Feb, `check-identity` has a test per check, and the proof page takes spending/control/shop from `out/accounts.json`.
+2. Passed: 104 tests, typecheck, lint. Nothing broadcast, pushed or deployed; no wallet file opened.
+3. Fixture `not_before` is 2026-11-25, so `20081126` was right; "Use connected account" resets the dates and recomputes. The cutoff only changed for a 28 Feb not_before.
+4. Fixture addresses differ on purpose: they're the placeholders the test vectors are built from (SPIKES Q9 #19).
+5. Blocked: nothing new. STOP 1 continues at step 1.3 after one REDO (reload the page).
+
+Steps marked this run: **1.1 DONE**, **1.2 DONE**, **1.2a REDO**, **1.4a NEW**, **D1 NEW** (in "Decisions"). Nothing CHANGED.
 
 Written overnight. Nothing was broadcast on any chain, nothing was deployed or pushed, and no wallet
 file was opened. Base mainnet was only read.
@@ -36,20 +46,35 @@ somewhere outside any project folder.
 You need the Concordium Browser Wallet on **testnet** with `PRINCIPAL` and `PRINCIPAL_B`, each
 backed by a testnet identity.
 
-**Step 1.1.** Paste me the five addresses: `PRINCIPAL`, `PRINCIPAL_B`, `SPENDING`, `CONTROL`, `SHOP`.
+**Step 1.1. DONE (19 Nov).** All five exist on testnet with 20,000 CCD each; saved in `out/accounts.json`. Paste me the five addresses: `PRINCIPAL`, `PRINCIPAL_B`, `SPENDING`, `CONTROL`, `SHOP`.
 (Addresses only, nothing else from the wallet.) I'll check each one exists on testnet, read-only.
 
-**Step 1.2.** Start the page:
+**Step 1.2. DONE.** Start the page:
 ```sh
 pnpm --filter @mandate/proof-test dev
 ```
 Open http://127.0.0.1:5173 in the browser that has the wallet.
+
+**Step 1.2a. REDO** (the page code changed in this run). If the dev server from step 1.2 is still
+running, reload the page with Ctrl+F5. If you stopped it, run step 1.2's command again first.
+Check three things before going on:
+- the title and heading say **Sayso**;
+- under the mandate box: "spending_account, control_account and merchants come from
+  out/accounts.json";
+- the mandate box shows `spending_account` `47SSGN…`, `control_account` `3RWvFe…` and
+  `merchants` `["3QmiSz…"]`. The principal is still `35G83k…` until step 1.4.
 
 **Step 1.3.** Click **Connect wallet**, approve, and select `PRINCIPAL` in the wallet. The line under
 the button must end in `on testnet`.
 
 **Step 1.4.** Click **Use connected account as principal**. If your identity's country of residence
 isn't `GB`, change `"country_in": ["GB"]` to your two-letter country. Leave `min_age` at 18.
+
+**Step 1.4a. NEW** (a check for item 2 of this run). After the click, the box shows
+`principal_account` `3kjLFE…PGQW`, `not_before` = today at `00:00:00Z`, and the `statement:` line's
+`dob` `upper` = today's UTC date minus 18 years plus 1 day (today, 21 Nov 2026: `20081122`). If you
+edited `country_in` in the box, the statement line updates as you type. If either is different,
+stop and tell me.
 
 **Step 1.5.** Click **Lock mandate**, then **Download m.json**. Save it as `out/identity/m.json`
 (create the folder).
@@ -187,6 +212,11 @@ same keys (Phala says keys follow `app_id`).
 ---
 
 ## Decisions that can wait until build week
+
+- **D1. NEW: names left as `mandate` by the rename.** The image and CVM name `mandate-enforcer`
+  (STOP 2), the `mandate-verify` CLI, and the vectors' description string. The image name is
+  cheapest to change before step 2.4's first push. Say "rename the image to sayso-enforcer" if you
+  want it; otherwise the steps stay as written.
 
 - **Upstream PR.** Open it from your GitHub account? Steps are in `out/upstream/PR.md`. I won't push.
 - **Agent badge.** Where to host the agent card (`agent_uri`): a public repo or Pages, a gist, or the
