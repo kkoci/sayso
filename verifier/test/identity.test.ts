@@ -72,4 +72,64 @@ describe('check-identity', () => {
     }));
     expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '2d' });
   });
+  // Offline coverage of the four run-1 phase-2 checks, one difference at a time.
+  const asA = (statement: unknown[], id = `did:ccd:testnet:cred:${CRED_A}`) => fakeChain({ credentialStatements: [{ id, statement }] });
+  const [age, country] = requiredStatements(mandate);
+
+  it('2a: a proof that fails cryptographic verification never reaches the other checks', async () => {
+    const v = await checkIdentity(mandate, '{"not":"a presentation"}', fakeChain({ throws: 'proof verification failed' }));
+    expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '2a' });
+    expect(v.checks.map((c) => c.check)).toEqual(['2a']);
+  });
+
+  it('2b: challenge must be exactly mandate_id (case and length included)', async () => {
+    for (const challenge of [MID.toUpperCase(), MID.slice(0, 62), MID + '00', mandateId({ ...mandate, nonce: 'ff'.repeat(16) })]) {
+      const v = await checkIdentity(mandate, '{}', fakeChain({ challenge }));
+      expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '2b' });
+    }
+  });
+
+  it('2c: credential not on chain, wrong network, or more than one credential', async () => {
+    expect(await checkIdentity(mandate, '{}', asA(requiredStatements(mandate), `did:ccd:testnet:cred:${'d'.repeat(96)}`))).toMatchObject({ check: '2c' });
+    expect(await checkIdentity(mandate, '{}', asA(requiredStatements(mandate), `did:ccd:mainnet:cred:${CRED_A}`))).toMatchObject({ check: '2c' });
+    const two = fakeChain({
+      credentialStatements: [
+        { id: `did:ccd:testnet:cred:${CRED_A}`, statement: [age] },
+        { id: `did:ccd:testnet:cred:${CRED_B}`, statement: [country] },
+      ],
+    });
+    expect(await checkIdentity(mandate, '{}', two)).toMatchObject({ result: 'NOT_AUTHORISED', check: '2c' });
+  });
+
+  it('2d: a weaker age proof (16+ instead of 18+) fails, even with the right country', async () => {
+    const { ageCutoff } = await import('@mandate/receipt');
+    const age16 = { ...age, upper: ageCutoff(mandate.not_before, 16) };
+    const v = await checkIdentity(mandate, '{}', asA([age16, country]));
+    expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '2d' });
+  });
+
+  it('2d: anything other than exactly required_proof fails', async () => {
+    const { ageCutoff } = await import('@mandate/receipt');
+    const cases: unknown[][] = [
+      [age], // country missing
+      [country], // age missing
+      [{ ...age, upper: ageCutoff(mandate.not_before, 21) }, country], // stronger age: still not exact
+      [{ ...age, upper: ageCutoff('2026-11-19T00:00:00Z', 18) }, country], // cutoff from another date
+      [{ ...age, lower: '19000101' }, country],
+      [age, { ...country, set: ['GB', 'IE'] }],
+      [age, country, { type: 'RevealAttribute', attributeTag: 'nationality' }], // extra statement
+      [{ type: 'RevealAttribute', attributeTag: 'dob' }, country],
+      [{ ...age, extra: 1 }, country],
+    ];
+    for (const st of cases) {
+      const v = await checkIdentity(mandate, '{}', asA(st));
+      expect(v, JSON.stringify(st)).toMatchObject({ result: 'NOT_AUTHORISED', check: '2d' });
+    }
+  });
+
+  it('2d: key order and set order in the proven statement do not matter', async () => {
+    const a = age as { lower: string; upper: string };
+    const reordered = [{ upper: a.upper, lower: a.lower, attributeTag: 'dob', type: 'AttributeInRange' }, country];
+    expect((await checkIdentity(mandate, '{}', asA(reordered))).result).toBe('AUTHORISED');
+  });
 });
