@@ -91,6 +91,7 @@ identity proof --1--> mandate --2--> quote --3--> reservation --4--> payment
 - Challenge = `mandate_id`.
 - Requested with the wallet's `requestVerifiablePresentation`, using a statement against an account credential (`idQualifier.type = "cred"`). Concordium's newer V1 presentation protocol also supports account credentials and anchors each request on-chain; it is a Tier 3 upgrade.
 - "Age 18+" is a date-of-birth range whose cutoff is computed from the mandate's `not_before` (UTC date), so the required statement is a pure function of the mandate.
+  - Clarification (21 Nov): the exclusive upper bound is (`not_before` UTC date minus N years) plus 1 day, years first. So a 29 February birthday turns N on 1 March in a non-leap year, and if the year-shifted date doesn't exist (29 Feb into a non-leap year) the upper bound is 1 March.
 - **The proof must belong to the principal.** A proof answering the right challenge is not enough: Alice could answer a challenge made from Bob's mandate. The proof is made against an account credential, and the verifier checks that this credential ID is one of the credentials of `principal_account` on-chain at that block. The mandate signature separately proves control of that account.
 - Verified with Concordium's own verifier service, run locally.
 - **Two different uses:** when a mandate is created, the contract refuses a `mandate_id` it has seen (no duplicate mandates). When an old receipt is audited, the same proof is checked again and that is fine. Re-checking is not replay.

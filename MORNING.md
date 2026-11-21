@@ -213,11 +213,7 @@ same keys (Phala says keys follow `app_id`).
 
 ## Decisions that can wait until build week
 
-- **D1. NEW: names left as `mandate` by the rename.** The image and CVM name `mandate-enforcer`
-  (STOP 2), the `mandate-verify` CLI, and the vectors' description string. The image name is
-  cheapest to change before step 2.4's first push. Say "rename the image to sayso-enforcer" if you
-  want it; otherwise the steps stay as written.
-
+- **D1. DECIDED (21 Nov): no rename.** `mandate-enforcer` and `mandate-verify` stay as they are; STOP 2 steps unchanged.
 - **Upstream PR.** Open it from your GitHub account? Steps are in `out/upstream/PR.md`. I won't push.
 - **Agent badge.** Where to host the agent card (`agent_uri`): a public repo or Pages, a gist, or the
   enforcer itself. Registering costs about 33 testnet CCD from `PRINCIPAL`. Steps are in SPIKES →
