@@ -30,7 +30,7 @@
   <section>
     <h2>2. Mandate</h2>
     <p class="muted">"Use connected account as principal" sets <code>principal_account</code>, a fresh
-      <code>nonce</code> and today's dates. Then <strong>Lock</strong> it: every proof below answers the locked mandate.</p>
+      <code>nonce</code> and today's dates (and recomputes the statement). Then <strong>Lock</strong> it: every proof below answers the locked mandate.</p>
     <button id="usePrincipal">Use connected account as principal</button>
     <button id="lock">Lock mandate</button>
     <button id="dlMandate" disabled>Download m.json</button>
@@ -40,6 +40,7 @@
     <div>statement: <code id="stmt">-</code></div>
     <div id="mandateErr" class="bad"></div>
     <div id="signStatus" class="muted"></div>
+    <div id="accountsSrc" class="muted"></div>
   </section>
 
   <section>

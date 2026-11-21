@@ -14,7 +14,26 @@ let account: string | undefined;
 let locked: { mandate: Mandate; id: string } | undefined;
 let lastProof: { json: string; wrong: boolean } | undefined;
 
-mandateBox.value = JSON.stringify(fixture, null, 2);
+// Real run accounts, local only: out/accounts.json (git-ignored, written by
+// scripts/check-accounts.ts). The committed fixture keeps its placeholder addresses because the
+// test vectors are built from it. If the file is missing, the glob is empty and the page says so.
+interface RunAccounts { spending?: { address: string }; control?: { address: string }; shop?: { address: string } }
+const localAccounts = Object.values(import.meta.glob<RunAccounts>('../../../out/accounts.json', { eager: true, import: 'default' }))[0];
+
+/** Fill spending_account, enforcer.control_account and merchants from out/accounts.json. */
+function applyRunAccounts(m: Mandate): Mandate {
+  if (!localAccounts) return m;
+  if (localAccounts.spending) m.spending_account = localAccounts.spending.address;
+  if (localAccounts.control) m.enforcer.control_account = localAccounts.control.address;
+  if (localAccounts.shop) m.merchants = [localAccounts.shop.address];
+  return m;
+}
+
+mandateBox.value = JSON.stringify(applyRunAccounts(structuredClone(fixture) as Mandate), null, 2);
+$('accountsSrc').textContent = localAccounts
+  ? 'spending_account, control_account and merchants come from out/accounts.json.'
+  : 'out/accounts.json not found: spending, control and merchants are the fixture placeholders. Run scripts/check-accounts.ts first.';
+$('accountsSrc').className = localAccounts ? 'muted' : 'bad';
 refresh();
 mandateBox.addEventListener('input', refresh);
 
@@ -66,7 +85,7 @@ btn('connect').onclick = async () => {
 btn('usePrincipal').onclick = () => {
   if (locked) return alert('Mandate is locked. Reload the page to start over.');
   if (!account) return alert('Connect the wallet first.');
-  const m = JSON.parse(mandateBox.value) as Mandate;
+  const m = applyRunAccounts(JSON.parse(mandateBox.value) as Mandate);
   m.principal_account = account;
   m.nonce = toHex(crypto.getRandomValues(new Uint8Array(16)));
   const now = Math.floor(Date.now() / 1000);
