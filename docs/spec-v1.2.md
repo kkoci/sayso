@@ -193,6 +193,13 @@ Block hash plus position inside the block are recorded, because a reserve and a 
 
 ## Verifier checks
 
+**Check 10, as built (added 2 Dec).** 10a to 10d split check 10; all four must pass. They run on the bundled evidence in the verifier's own browser: Intel's collateral comes from a PCCS (Phala's, `pccs.phala.network`, CORS open) and the allow-list from a public Base node (`eth_call allowedComposeHashes(h)` at the last Base block at or before the payment's Concordium block time). 10b and 10c read the quote only after 10a verified it; if 10a fails they report "couldn't check". Not yet covered: OS image and image-digest measurements (MRTD, RTMR0-2), key version retirement, and the full allow-list history over the mandate's life (10d reads the point in time of the payment).
+
+**TCB status rule (10a).** The status is the one Intel's current data gives when the receipt is checked.
+- `UpToDate`: pass.
+- `OutOfDate`, `OutOfDateConfigurationNeeded`, `SWHardeningNeeded`, `ConfigurationNeeded`, `ConfigurationAndSWHardeningNeeded`, `TDRelaunchAdvised`, `TDRelaunchAdvisedConfigurationNeeded`: pass with a note shown on the receipt ("out of date", with Intel's advisory IDs). The signature is genuine and the quote still binds the payment; Intel lists fixes the machine hasn't applied. Never a silent pass.
+- `Revoked`, `Unknown`: fail.
+
 | # | Check | Catches |
 |---|---|---|
 | 1 | Mandate hash recomputes, matches on-chain record, signed by principal | Edited or forged mandate |
@@ -205,6 +212,10 @@ Block hash plus position inside the block are recorded, because a reserve and a 
 | 8 | Payment is finalized. Hash = committed `tx_hash`. Sender, receiver, token, amount, memo all match. Included before `tx_expiry` | Unrelated, duplicate or late payment |
 | 9 | Payment signed by the spend key under the account's keys at that block | Owner paid by hand |
 | 10 | Per-purchase attestation verifies from the bundled evidence. Measurements are in the mandate's `allowed_code`. Report data commits to `purchase_id`, `tx_hash` and the spend key. Key version not retired. Allow-list history shows no unapproved version | Key not held by the approved code |
+| 10a | The TDX quote's signature chain verifies up to Intel's root CA (PCK chain, CRLs, TCB info, QE identity), and the TCB status passes the rule below | Fake or replayed hardware proof |
+| 10b | The verified quote's report data = `reportData(purchase_id, tx_hash, spend_key)` of this payment | A real proof for another payment |
+| 10c | The event log replays to the quote's RTMR3, and the compose hash it records is in the mandate's `allowed_code` | Code the human didn't accept |
+| 10d | That compose hash was allowed by the app's `DstackApp` on Base (the app the event log names) at the payment's time | Code paid outside the public record |
 | 11 | Informational: mandate status now | |
 
 The verifier never trusts a `SETTLED` flag in the contract. It looks at the chain itself.

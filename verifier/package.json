@@ -14,6 +14,7 @@
     "@noble/curves": "^2.4.0",
     "@noble/ed25519": "^3.2.0",
     "@noble/hashes": "^2.4.0",
+    "@phala/dcap-qvl": "0.7.3",
     "buffer": "^6.0.3"
   },
   "bin": {
@@ -33,6 +34,7 @@
     "./chain": "./src/chain.ts",
     "./merchant": "./src/merchant.ts",
     "./sample": "./src/sample.ts",
-    "./badge": "./src/badge.ts"
+    "./badge": "./src/badge.ts",
+    "./tdx": "./src/tdx.ts"
   }
 }

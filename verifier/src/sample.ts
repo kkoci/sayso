@@ -4,7 +4,7 @@
 // is not a real proof: the sample identity chain accepts it. The app labels it on screen.
 // Browser-safe.
 import * as ed from '@noble/ed25519';
-import { sha256 } from '@noble/hashes/sha2.js';
+import { sha256, sha384 } from '@noble/hashes/sha2.js';
 import { encode } from '@msgpack/msgpack';
 import {
   AccountAddress, AccountTransactionV0, CcdAmount, DataBlob, SequenceNumber, Transaction, TransactionExpiry,
@@ -18,6 +18,7 @@ import { badgeId } from './badge.js';
 import type { ChainPayload, ChainTx } from './blockitems.js';
 import type { IdentityChain } from './identity.js';
 import type { PaymentChain } from './payment.js';
+import { replayRtmr3, type EventEntry, type SealChain } from './tdx.js';
 
 export const SAMPLE_ACCOUNTS = {
   principal: '35G83kEaPTNk9DkdkbXtGyRiBvZpxAbqgYSzdLMfJLkKwHU7TE',
@@ -35,6 +36,52 @@ export const SAMPLE_AGENT_CARD = new TextEncoder().encode(
 );
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 export const SAMPLE_BLOCKS = { reservation: 'b1'.repeat(32), payment: 'b2'.repeat(32) };
+
+/** The sample enforcer's app (DstackApp) on Base, as its event log names it. */
+export const SAMPLE_APP_ID = 'a0'.repeat(20);
+export const SAMPLE_COMPOSE = 'c0'.repeat(32);
+
+/** A dstack runtime event with its real v1 digest: SHA-384(type_le || ":" || name || ":" || payload). */
+function runtimeEvent(name: string, payload: Uint8Array): EventEntry {
+  const enc = new TextEncoder();
+  const pre = new Uint8Array([1, 0, 0, 8, ...enc.encode(':'), ...enc.encode(name), ...enc.encode(':'), ...payload]);
+  return { imr: 3, eventType: 0x08000001, digest: sha384(pre), event: name, payload };
+}
+
+/**
+ * SAMPLE stand-in for check 10a (like the identity stand-in for 2a): there is no Intel-signed
+ * quote in preview. The fake quote carries SHA-256 of its first 632 bytes at 632..664, and this
+ * checks that, so changing one byte still fails. RTMR3 and report data are read from the same
+ * offsets as a real TDX v4 quote. 10b, 10c and the event-log replay run for real on it.
+ */
+export const SAMPLE_SEAL_NOTE = 'SAMPLE: stand-in, no Intel signature in preview';
+export function sampleSeal(): SealChain {
+  return {
+    async verifyQuote(q) {
+      if (q.length < 664 || toHex(sha256(q.subarray(0, 632))) !== toHex(q.subarray(632, 664))) throw new Error("the quote's signature doesn't verify (sample check)");
+      return { status: 'UpToDate', advisoryIds: [], rtmr3: q.slice(520, 568), reportData: q.slice(568, 632), collateralFrom: SAMPLE_SEAL_NOTE, checkedAt: 0 };
+    },
+    async composeAllowedAt(app, hash) {
+      return { allowed: app === SAMPLE_APP_ID && hash === SAMPLE_COMPOSE, block: 39_000_000, blockTime: 0, where: 'SAMPLE allow-list' };
+    },
+  };
+}
+
+/** A SAMPLE dstack v1 attestation (MessagePack) over `rd`: real event log and RTMR3, fake quote. */
+export function sampleAttestation(rd: Uint8Array, composeHash = SAMPLE_COMPOSE, appId = SAMPLE_APP_ID): string {
+  const events = [
+    runtimeEvent('system-preparing', new Uint8Array()),
+    runtimeEvent('app-id', hexToBytes(appId)),
+    runtimeEvent('compose-hash', hexToBytes(composeHash)),
+    runtimeEvent('system-ready', new Uint8Array()),
+  ];
+  const fakeQuote = new Uint8Array(1000);
+  fakeQuote.set(replayRtmr3(events).rtmr3, 520);
+  fakeQuote.set(rd, 568);
+  fakeQuote.set(sha256(fakeQuote.subarray(0, 632)), 632);
+  const eventLog = events.map((e) => ({ imr: e.imr, event_type: e.eventType, digest: e.digest, event: e.event, event_payload: e.payload }));
+  return toHex(encode({ version: 1, platform: { kind: 'tdx', data: { quote: fakeQuote, event_log: eventLog } }, stack: { kind: 'dstack', data: { report_data: rd } } }));
+}
 
 const pub = async (s: string) => toHex(await ed.getPublicKeyAsync(hexToBytes(s)));
 const signerAt = (seed: string, keyIndex: number): AccountSigner => ({
@@ -88,7 +135,7 @@ export async function sampleWorld(opts: { overLimit?: boolean; approve?: boolean
     principal_account: SAMPLE_ACCOUNTS.principal,
     agent: SAMPLE_BADGE,
     spending_account: SAMPLE_ACCOUNTS.spending,
-    enforcer: { spend_key: await pub(SEEDS.spend), control_account: SAMPLE_ACCOUNTS.control, key_version: 1, allowed_code: ['c0'.repeat(32)] },
+    enforcer: { spend_key: await pub(SEEDS.spend), control_account: SAMPLE_ACCOUNTS.control, key_version: 1, allowed_code: [SAMPLE_COMPOSE] },
     token: { kind: 'CCD', id: 'CCD', decimals: 6 },
     cap: '50000000',
     per_item_cap: '50000000',
@@ -143,6 +190,7 @@ export async function sampleWorld(opts: { overLimit?: boolean; approve?: boolean
       c.index === 12802n && tokenIdHex === '0700000000000000'
         ? { owner: SAMPLE_ACCOUNTS.principal, status: 'Active', revokedAt: null, metadataHash: toHex(sha256(SAMPLE_AGENT_CARD)), agentUri: 'https://example.invalid/sample-agent-card.json', registeredAt: '2026-12-08T20:00:00Z' }
         : null,
+    seal: sampleSeal(),
   };
   const identityProof = {
     sample: true,
@@ -161,9 +209,7 @@ export async function sampleWorld(opts: { overLimit?: boolean; approve?: boolean
     verifyAccountMessage: async (acct, msg, sig) => verifyMessageSignature(msg, sig, await accountInfo(acct)),
   };
   const rd = reportData(pid, pay.hashFromNode, mandate.enforcer.spend_key);
-  const fakeQuote = new Uint8Array(1000);
-  fakeQuote.set(rd, 568);
-  const attestation = toHex(encode({ version: 1, platform: { kind: 'tdx', data: { quote: Array.from(fakeQuote), event_log: '[]' } }, stack: { kind: 'dstack', data: { report_data: Array.from(rd) } } }));
+  const attestation = sampleAttestation(rd);
   const receipt: SpikeReceipt = {
     v: 1,
     mandate,

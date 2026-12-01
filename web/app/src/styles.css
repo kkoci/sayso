@@ -259,6 +259,7 @@ h1, h2, h3, p { margin: 0; }
 .check h3 { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
 .check .d { margin-top: 6px; font-size: 17px; color: var(--muted); transition: color .3s; }
 .check.fail .d { color: var(--red); }
+.check .note { margin-top: 6px; font-size: 15px; color: var(--ink); background: #fff6df; border-radius: 6px; padding: 6px 10px; }
 .check.skip h3 { color: var(--muted); }
 .check.pending { opacity: .35; }
 .check.reveal { animation: settle .35s var(--ease) both; }

@@ -7,6 +7,11 @@ export interface CheckResult {
   check: string;
   ok: boolean;
   detail: string;
+  /** Not run because an input it needs is missing (another check failed, or the network didn't
+   *  answer). Counts as not passed. `detail` says why in plain words. */
+  skipped?: true;
+  /** Passed, but a person should see this (e.g. the machine's security status is out of date). */
+  note?: string;
 }
 
 export class CheckFailed extends Error {
@@ -20,8 +25,8 @@ export class CheckFailed extends Error {
 export class CheckRunner {
   readonly checks: CheckResult[] = [];
 
-  pass(check: string, detail: string) {
-    this.checks.push({ check, ok: true, detail });
+  pass(check: string, detail: string, note?: string) {
+    this.checks.push({ check, ok: true, detail, ...(note ? { note } : {}) });
   }
 
   fail(check: string, reason: string): never {

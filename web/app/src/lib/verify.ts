@@ -6,6 +6,7 @@ import { checkReceipt, type ReceiptVerdict } from '@mandate/verifier/receipt';
 import type { IdentityChain } from '@mandate/verifier/identity';
 import type { PaymentChain } from '@mandate/verifier/payment';
 import type { CheckResult } from '@mandate/verifier/verdict';
+import { flipQuoteByte } from '@mandate/verifier/tdx';
 import { money } from './money.js';
 
 export type GroupKey = 'adult' | 'agent' | 'shop' | 'limit' | 'sealed';
@@ -13,11 +14,15 @@ export type RowState = 'pass' | 'fail' | 'skip';
 
 export interface ProofRow { label: string; value: string; href?: string; warn?: boolean }
 
+export const BASESCAN = 'https://basescan.org';
+
 export interface Row {
   key: GroupKey;
   title: string;
   state: RowState;
   text: string;
+  /** Shown under the text when the row passed but a person should know something. */
+  note?: string;
   proof: ProofRow[];
 }
 
@@ -35,9 +40,9 @@ export const RESTS_ON: Record<GroupKey, string[]> = {
   agent: ['6', '3'],
   shop: ['4'],
   limit: ['6', '7', '5'],
-  sealed: ['8', '9', '10'],
+  sealed: ['8', '9', '10a', '10b', '10c', '10d'],
 };
-const GROUP_OF: Record<string, GroupKey> = { '3': 'agent', '1': 'adult', '2': 'adult', '2a': 'adult', '2b': 'adult', '2c': 'adult', '2d': 'adult', '4': 'shop', '5': 'limit', '6': 'limit', '7': 'limit', '8': 'sealed', '9': 'sealed', '10': 'sealed' };
+const GROUP_OF: Record<string, GroupKey> = { '3': 'agent', '1': 'adult', '2': 'adult', '2a': 'adult', '2b': 'adult', '2c': 'adult', '2d': 'adult', '4': 'shop', '5': 'limit', '6': 'limit', '7': 'limit', '8': 'sealed', '9': 'sealed', '10': 'sealed', '10a': 'sealed', '10b': 'sealed', '10c': 'sealed', '10d': 'sealed' };
 
 const TITLES: Record<GroupKey, string> = {
   adult: 'A real adult said yes',
@@ -62,6 +67,10 @@ const FAIL_TEXT: Record<string, string> = {
   '8': "The payment on the network doesn't match this receipt.",
   '9': "The payment wasn't signed by the sealed code.",
   '10': 'This receipt was changed after payment. The seal does not match.',
+  '10a': "The hardware proof isn't signed by genuine Intel hardware.",
+  '10b': "The hardware proof wasn't made for this payment.",
+  '10c': "The code that paid isn't code the person allowed.",
+  '10d': "The code that paid wasn't on its public allowed list at the time.",
 };
 
 export const EXPLORER = 'https://testnet.ccdscan.io';
@@ -101,13 +110,31 @@ function proofs(r: SpikeReceipt, allChecks: CheckResult[], sample: boolean): Rec
       { label: 'Reservation', value: short(r.reservation.tx), href: link(r.reservation.tx) },
       ...(r.over_limit_approval ? [{ label: 'Allowed once', value: "signed by the person's account for this quote and amount" }] : []),
     ],
-    sealed: [
-      { label: 'Payment', value: short(r.payment.tx), href: link(r.payment.tx) },
-      { label: 'Sealed code', value: `${short(m.enforcer.allowed_code[0] ?? '')} · on the approved list` },
-      { label: 'Payment key', value: short(m.enforcer.spend_key) },
-      { label: 'Hardware proof', value: 'made for this payment (Intel signature check not built yet)', warn: true },
-    ],
+    sealed: sealProof(r, allChecks, sample, link),
   };
+}
+
+function sealProof(r: SpikeReceipt, all: CheckResult[], sample: boolean, link: (h: string) => string | undefined): ProofRow[] {
+  const ok = (c: string) => all.find((x) => x.check === c && x.ok);
+  const a = ok('10a');
+  const status = a ? (/security status (up to date|out of date)/.exec(a.detail)?.[1] ?? '') : '';
+  const compose = /compose hash ([0-9a-f]{64})/.exec(ok('10c')?.detail ?? '')?.[1];
+  const app = /app (0x[0-9a-f]{40})/.exec(ok('10d')?.detail ?? '')?.[1];
+  const baseBlock = /Base block (\d+)/.exec(ok('10d')?.detail ?? '')?.[1];
+  const rows: ProofRow[] = [
+    { label: 'Payment', value: short(r.payment.tx), href: link(r.payment.tx) },
+    { label: 'Payment key', value: short(r.mandate.enforcer.spend_key) },
+    sample
+      ? { label: 'Intel signature', value: 'SAMPLE: stand-in, no Intel signature in preview', warn: true }
+      : { label: 'Intel signature', value: a ? "verified up to Intel's root certificate" : 'not verified' },
+    { label: 'Hardware security', value: status === 'up to date' ? 'up to date' : status === 'out of date' ? `out of date. ${a?.note ?? ''}` : 'not known', warn: status !== 'up to date' },
+    { label: 'Made for this payment', value: ok('10b') ? 'yes: it names this purchase, this payment and its key' : 'no' },
+    { label: 'Code fingerprint', value: compose ? `${short(compose)} · in your permission's allowed list` : 'not verified' },
+  ];
+  if (sample) rows.push({ label: 'Public allowed list', value: 'SAMPLE: stand-in for the Base allow-list', warn: true });
+  else rows.push({ label: 'Public allowed list', value: baseBlock ? `on the app's list on Base at block ${baseBlock}, the payment's time` : 'not verified', href: app ? `${BASESCAN}/address/${app}#events` : undefined });
+  rows.push({ label: 'Checked', value: sample ? 'in your browser, on sample data' : "in your browser, with Intel's data from pccs.phala.network and a public Base node" });
+  return rows;
 }
 
 function plainText(key: GroupKey, r: SpikeReceipt): string {
@@ -160,7 +187,8 @@ export async function verify(receipt: SpikeReceipt, chains: { payment: PaymentCh
       text = '';
     }
     if (failed) return { key, title: TITLES[key], state: 'fail', text: FAIL_TEXT[failed.check] ?? failed.detail, proof: pr[key] };
-    if (passed) return { key, title: TITLES[key], state: 'pass', text, proof: pr[key] };
+    const note = RESTS_ON[key].map((id) => all.find((c) => c.check === id && c.ok && c.note)?.note).find(Boolean);
+    if (passed) return { key, title: TITLES[key], state: 'pass', text, ...(note ? { note } : {}), proof: pr[key] };
     return { key, title: TITLES[key], state: 'skip', text: 'Not checked: an earlier check already failed.', proof: [] };
   });
   if (v.result === 'AUTHORISED') {
@@ -191,11 +219,10 @@ export function tamperPrice(r: SpikeReceipt): SpikeReceipt {
   return c;
 }
 
-/** One changed byte in the seal (the attestation's report data). */
+/** One changed byte inside the hardware proof (the TDX quote's signed report). */
 export function tamperSeal(r: SpikeReceipt): SpikeReceipt {
   const c = structuredClone(r);
-  const h = c.attestation.report_data;
-  c.attestation.report_data = (h[0] === 'f' ? '0' : (parseInt(h[0]!, 16) + 1).toString(16)) + h.slice(1);
+  c.attestation.quote = flipQuoteByte(c.attestation.quote);
   return c;
 }
 

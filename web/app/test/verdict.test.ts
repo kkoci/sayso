@@ -21,7 +21,7 @@ describe('verdict', () => {
     expect(o.headline).toBe('No. This receipt was changed.');
     expect(o.sub).toMatch(/^One check failed/);
     expect(states(o)).toEqual({ adult: 'pass', agent: 'pass', shop: 'pass', limit: 'pass', sealed: 'fail' });
-    expect(o.rows.find((r) => r.key === 'sealed')!.text).toBe('This receipt was changed after payment. The seal does not match.');
+    expect(o.rows.find((r) => r.key === 'sealed')!.text).toBe("The hardware proof isn't signed by genuine Intel hardware.");
   });
 
   it('one changed character in the price: "Within the limit" goes red; later checks say they did not run', async () => {
@@ -39,6 +39,27 @@ describe('verdict', () => {
     const o = await verify(w.receipt, w, true);
     expect(o.kind).toBe('allowed');
     expect(o.rows.find((r) => r.key === 'limit')!.text).toBe('Over the limit, you approved it once. 80 CCD against a 50 CCD limit.');
+  });
+
+  it('the seal row shows what was checked under Show proof', async () => {
+    const w = await sampleWorld();
+    const o = await verify(w.receipt, w, true);
+    const proof = Object.fromEntries(o.rows.find((r) => r.key === 'sealed')!.proof.map((p) => [p.label, p.value]));
+    expect(proof['Hardware security']).toBe('up to date');
+    expect(proof['Made for this payment']).toMatch(/^yes/);
+    expect(proof['Code fingerprint']).toMatch(/in your permission's allowed list/);
+    expect(proof['Intel signature']).toMatch(/^SAMPLE/);
+  });
+
+  it('an out-of-date machine passes with a note on the row, never silently', async () => {
+    const w = await sampleWorld();
+    const real = w.payment.seal.verifyQuote;
+    const seal = { ...w.payment.seal, verifyQuote: async (q: Uint8Array) => ({ ...(await real(q)), status: 'OutOfDate' as const, advisoryIds: ['INTEL-SA-00837'] }) };
+    const o = await verify(w.receipt, { payment: { ...w.payment, seal }, identity: w.identity }, true);
+    expect(o.kind).toBe('allowed');
+    const row = o.rows.find((r) => r.key === 'sealed')!;
+    expect(row.note).toMatch(/security fixes this machine hasn't applied/);
+    expect(row.proof.find((p) => p.label === 'Hardware security')).toMatchObject({ value: /^out of date/, warn: true });
   });
 
   it('a network failure is not reported as a forged receipt', async () => {

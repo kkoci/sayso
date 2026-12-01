@@ -9,6 +9,7 @@ import type { AgentRecord, BadgeChain } from './badge.js';
 import { getBlockAccountTransactions, type ChainTx } from './blockitems.js';
 import type { IdentityChain, VerifiedRequest } from './identity.js';
 import type { PaymentChain } from './payment.js';
+import { realSealChain, type SealChain } from './tdx.js';
 
 /** `CIS-8004.agentOf` as a view call at a given block, using the contract's own embedded schema. */
 export function grpcBadgeChain(g: ConcordiumGRPCClient): BadgeChain {
@@ -47,11 +48,12 @@ export function grpcBadgeChain(g: ConcordiumGRPCClient): BadgeChain {
   };
 }
 
-export function grpcPaymentChain(g: ConcordiumGRPCClient): PaymentChain {
+export function grpcPaymentChain(g: ConcordiumGRPCClient, seal: SealChain = realSealChain()): PaymentChain {
   const txCache = new Map<string, ChainTx[]>();
   const badges = grpcBadgeChain(g);
   return {
     agentOf: badges.agentOf,
+    seal,
     async block(hash) {
       const bi = await g.getBlockInfo(BlockHash.fromHexString(hash));
       return { hash, height: bi.blockHeight, time: Math.floor(bi.blockSlotTime.getTime() / 1000), finalized: bi.finalized };

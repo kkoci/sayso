@@ -9,10 +9,9 @@ import {
   quoteFitsMandate, quoteId, reportData, toHex, validateMandate, validateQuote,
   type SpikeReceipt,
 } from '@mandate/receipt';
-import { Buffer } from 'buffer';
 import { verifyAccountSignature, verifyMessageSignature, type AccountInfo } from '@concordium/web-sdk';
 import type { ChainTx } from './blockitems.js';
-import { parseVersionedAttestation } from './attestation.js';
+import { checkSeal, type SealChain } from './tdx.js';
 import { checkBadge, type BadgeChain } from './badge.js';
 import { CheckRunner, type Verdict } from './verdict.js';
 
@@ -33,6 +32,8 @@ export interface PaymentChain {
   accountInfo(address: string, block: string): Promise<AccountInfo>;
   /** CIS-8004 `agentOf` at a block (check 3). */
   agentOf: BadgeChain['agentOf'];
+  /** Intel quote verification and the Base allow-list (check 10). */
+  seal: SealChain;
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -181,21 +182,16 @@ export async function checkPayment(receipt: SpikeReceipt, chain: PaymentChain): 
     r.require(usedSpendKey, '9', "payment was not signed by the enclave spend key (the owner's key, or another key, signed it)");
     r.pass('9', 'payment signed by the enclave spend key under the account keys at that block');
 
-    // 10 (partial in run 1). Report data commits to purchase_id, tx_hash and the spend key.
-    const att = receipt.attestation;
-    r.require(att.spend_key === mandate.enforcer.spend_key, '10', 'attestation is for a different spend key');
-    const want = toHex(reportData(pid, pay.hashFromNode, mandate.enforcer.spend_key));
-    r.require(att.report_data === want, '10', 'attestation report data does not commit to this purchase and payment');
-    let parsed;
-    try {
-      parsed = parseVersionedAttestation(Buffer.from(att.quote, 'hex'));
-    } catch (e) {
-      r.fail('10', `attestation unreadable: ${(e as Error).message}`);
+    // 10. The seal: 10a Intel chain + TCB rule, 10b binds this payment, 10c measured code is
+    //     allowed by the mandate, 10d it was on the app's Base allow-list at the payment (tdx.ts).
+    const seal = await checkSeal({
+      attestationHex: receipt.attestation.quote, statedReportData: receipt.attestation.report_data, statedSpendKey: receipt.attestation.spend_key,
+      expectedReportData: toHex(reportData(pid, pay.hashFromNode, mandate.enforcer.spend_key)), spendKey: mandate.enforcer.spend_key,
+      allowedCode: mandate.enforcer.allowed_code, paymentTime: payBlock.time,
+    }, chain.seal);
+    for (const c of seal) {
+      if (!c.ok) r.fail(c.check, c.detail);
+      r.pass(c.check, c.detail, c.note);
     }
-    r.require(toHex(parsed.reportData) === want, '10', 'the attestation itself carries different report data');
-    if (parsed.platformKind === 'tdx' || parsed.platformKind === 'gcp-tdx') {
-      r.require(parsed.quoteReportData && toHex(parsed.quoteReportData) === want, '10', 'the TDX quote inside the attestation carries different report data');
-    }
-    r.pass('10', `report data commits to (purchase_id, tx_hash, spend_key); platform ${parsed.platformKind}. TODO: TDX quote + collateral + compose-hash check`);
   });
 }

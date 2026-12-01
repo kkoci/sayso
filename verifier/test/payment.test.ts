@@ -2,7 +2,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as ed from '@noble/ed25519';
-import { encode } from '@msgpack/msgpack';
 import { describe, expect, it } from 'vitest';
 import {
   AccountAddress, AccountTransactionV0, CcdAmount, DataBlob, SequenceNumber, Transaction, TransactionExpiry,
@@ -14,7 +13,7 @@ import {
 } from '@mandate/receipt';
 import type { ChainPayload, ChainTx } from '../src/blockitems.js';
 import { checkPayment, type PaymentChain } from '../src/payment.js';
-import { SAMPLE_AGENT_CARD, SAMPLE_BADGE } from '../src/sample.js';
+import { SAMPLE_AGENT_CARD, SAMPLE_BADGE, SAMPLE_COMPOSE, sampleAttestation, sampleSeal } from '../src/sample.js';
 
 const A = {
   spending: '3Cn4s3SJMEXMTroMva4pEM5WGER1CVKtj1nk6ypKwg7AJV6JqA',
@@ -57,6 +56,7 @@ async function world() {
   mandate.enforcer = { ...mandate.enforcer, control_account: A.control, spend_key: await pub(K.spend) };
   mandate.merchants = [A.shop];
   mandate.agent = SAMPLE_BADGE;
+  mandate.enforcer.allowed_code = [SAMPLE_COMPOSE];
   const mid = mandateId(mandate);
   const mkQuote = (amount: string, nonce: string): Quote => ({
     v: 1, mandate_id: mid, merchant: A.shop, pay_to: A.shop, item: 'Rioja', category: 'wine', token: { kind: 'CCD', id: 'CCD', decimals: 6 },
@@ -109,11 +109,10 @@ async function world() {
     finalizedIn: async (tx) => Object.entries(blocks).find(([, b]) => b.txs.some((t) => t.hashFromNode === tx))?.[0] ?? null,
     accountInfo: async (a) => info(a, keys[a]!),
     agentOf: async (_c, t) => (t === '0700000000000000' ? { owner: mandate.principal_account, status: 'Active', revokedAt: null, metadataHash: createHash('sha256').update(SAMPLE_AGENT_CARD).digest('hex'), agentUri: null, registeredAt: null } : null),
+    seal: sampleSeal(),
   };
   const rd = reportData(pid, pay.hashFromNode, mandate.enforcer.spend_key);
-  const fakeQuote = new Uint8Array(1000);
-  fakeQuote.set(rd, 568);
-  const attestation = toHex(encode({ version: 1, platform: { kind: 'tdx', data: { quote: Array.from(fakeQuote), event_log: '[]' } }, stack: { kind: 'dstack', data: { report_data: Array.from(rd) } } }));
+  const attestation = sampleAttestation(rd);
   const receipt: SpikeReceipt = {
     v: 1, mandate, mandate_signature: '', identity_proof: null, quote, quote_signature: await sigOf(quote), purchase_record: record,
     reservation: { kind: 'register-data-standin', tx: res.hashFromNode, block: 'b1'.repeat(32), index: 0 },
@@ -181,7 +180,7 @@ describe('check-payment', () => {
   it('attestation over different report data fails check 10', async () => {
     const { receipt, chain } = await world();
     const bad = structuredClone(receipt);
-    bad.attestation.quote = toHex(encode({ version: 1, platform: { kind: 'tdx', data: {} }, stack: { kind: 'dstack', data: { report_data: new Uint8Array(64) } } }));
-    expect(await checkPayment(bad, chain)).toMatchObject({ result: 'NOT_AUTHORISED', check: '10' });
+    bad.attestation.quote = sampleAttestation(new Uint8Array(64));
+    expect(await checkPayment(bad, chain)).toMatchObject({ result: 'NOT_AUTHORISED', check: '10b' });
   });
 });

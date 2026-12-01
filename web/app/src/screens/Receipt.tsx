@@ -192,6 +192,7 @@ export function ReceiptCheck({ id: initialId }: { id?: string }) {
               <div>
                 <h3>{row.title}<span className="sr-only">{i < shown ? (row.state === 'pass' ? ': passed' : row.state === 'fail' ? ': failed' : ': not checked') : ': checking'}</span></h3>
                 <p className="d">{i < shown ? row.text : ' '}</p>
+                {i < shown && row.note && <p className="note">Note: {row.note}</p>}
               </div>
               {row.proof.length > 0 && i < shown ? (
                 <button className="link-btn" aria-expanded={!!open[row.key]} aria-controls={`proof-${row.key}`} onClick={() => setOpen((o) => ({ ...o, [row.key]: !o[row.key] }))}>

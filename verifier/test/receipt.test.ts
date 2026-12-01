@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { checkReceipt } from '../src/receipt.js';
 import { requireMandate, type MerchantDeps } from '../src/merchant.js';
 import { SAMPLE_ACCOUNTS, sampleWorld } from '../src/sample.js';
+import { flipQuoteByte } from '../src/tdx.js';
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
@@ -11,7 +12,7 @@ describe('checkReceipt (identity + payment) on the sample receipt', () => {
     const v = await checkReceipt(w.receipt, w);
     expect(v.result, JSON.stringify(v, null, 1)).toBe('AUTHORISED');
     expect(v.identity.checks.map((c) => c.check)).toEqual(['1', '2a', '2b', '2c', '2d']);
-    expect(v.payment.checks.map((c) => c.check)).toEqual(['6', '7', '3', '1', '4', '5', '8', '9', '10']);
+    expect(v.payment.checks.map((c) => c.check)).toEqual(['6', '7', '3', '1', '4', '5', '8', '9', '10a', '10b', '10c', '10d']);
   });
 
   it('one changed digit in the price fails check 6', async () => {
@@ -22,12 +23,20 @@ describe('checkReceipt (identity + payment) on the sample receipt', () => {
     expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '6' });
   });
 
-  it('one changed byte in the seal (report data) fails check 10', async () => {
+  it("one changed byte in the receipt's copy of the report data fails check 10b", async () => {
     const w = await sampleWorld();
     const r = clone(w.receipt);
     r.attestation.report_data = (r.attestation.report_data[0] === '0' ? '1' : '0') + r.attestation.report_data.slice(1);
     const v = await checkReceipt(r, w);
-    expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '10' });
+    expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '10b' });
+  });
+
+  it('one changed byte inside the hardware proof itself fails check 10a', async () => {
+    const w = await sampleWorld();
+    const r = clone(w.receipt);
+    r.attestation.quote = flipQuoteByte(r.attestation.quote);
+    const v = await checkReceipt(r, w);
+    expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '10a' });
   });
 
   it('the bundled agent card: the right card passes check 3, a changed card or no card fails it', async () => {
