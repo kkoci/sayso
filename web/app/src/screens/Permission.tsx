@@ -101,7 +101,7 @@ export function Permission() {
       setStatus({ text: 'Approve in your wallet: prove you are over 18 (2 of 2).' });
       const identityProof = await wallet.prove(mandate, mid);
       setStatus({ text: 'Checking with the network…' });
-      await api.submitPermission({ mandate, mandateSignature, identityProof });
+      await api.submitPermission({ mandate, mandateSignature, identityProof, sentence });
       go('/live');
     } catch (e) {
       setStatus({ text: (e as Error).message || 'Something went wrong. Try again.', problem: true });

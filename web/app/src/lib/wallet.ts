@@ -3,7 +3,7 @@
 // and sign the Stop message. Errors come back as plain sentences.
 import type { WalletApi } from '@concordium/browser-wallet-api-helpers';
 import type { CredentialStatements } from '@concordium/web-sdk';
-import { requiredStatements, revokeMessage, walletSignMessageObject, type AccountSignatureMap, type Mandate } from '@mandate/receipt';
+import { approvalMessage, requiredStatements, revokeMessage, walletSignMessageObject, type AccountSignatureMap, type Mandate } from '@mandate/receipt';
 
 export const TESTNET_GENESIS = '4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796';
 
@@ -16,6 +16,8 @@ export interface Wallet {
   signMandate(account: string, mandateIdHex: string): Promise<AccountSignatureMap>;
   prove(mandate: Mandate, mandateIdHex: string): Promise<unknown>;
   signStop(account: string, mandateIdHex: string): Promise<AccountSignatureMap>;
+  /** "Allow this once": signs approvalMessage(quote_id, amount), shown as text in the wallet. */
+  signApproval(account: string, quoteIdHex: string, amount: string): Promise<AccountSignatureMap>;
 }
 
 function plain(e: unknown): WalletError {
@@ -90,6 +92,14 @@ export function browserWallet(): Wallet {
         throw plain(e);
       }
     },
+    async signApproval(account, qid, amount) {
+      const p = await get();
+      try {
+        return (await p.signMessage(account, approvalMessage(qid, amount))) as AccountSignatureMap;
+      } catch (e) {
+        throw plain(e);
+      }
+    },
   };
 }
 
@@ -102,5 +112,6 @@ export function previewWallet(): Wallet {
     signMandate: async () => fake,
     prove: async () => ({ preview: true }),
     signStop: async () => fake,
+    signApproval: async () => fake,
   };
 }

@@ -13,7 +13,7 @@ export type BuyResult =
 export interface Api {
   preview: boolean;
   config(): Promise<AppConfig>;
-  submitPermission(p: { mandate: Mandate; mandateSignature: AccountSignatureMap; identityProof: unknown }): Promise<{ mandateId: string }>;
+  submitPermission(p: { mandate: Mandate; mandateSignature: AccountSignatureMap; identityProof: unknown; sentence?: string }): Promise<{ mandateId: string }>;
   /** Live state now and on every change. Returns an unsubscribe function. */
   subscribe(cb: (s: LiveState) => void, onProblem: (msg: string | null) => void): () => void;
   stop(signature: AccountSignatureMap): Promise<void>;
@@ -21,6 +21,10 @@ export interface Api {
   checkout(productId: string, as: 'unknown' | 'agent'): Promise<CheckoutView>;
   buy(productId: string): Promise<BuyResult>;
   decline(): Promise<void>;
+  /** "Allow this once": the principal's signature over approvalMessage(quote_id, amount). */
+  allow(signature: AccountSignatureMap): Promise<{ receiptId: string }>;
+  /** Send the agent shopping (AGENT_MODE decides how it thinks). */
+  runAgent(): Promise<{ mode: 'script' | 'llm' }>;
   receipt(id: string): Promise<SpikeReceipt>;
   /** Chains the receipt check reads. Real: testnet over grpc-web from this browser. */
   chains(): Promise<{ payment: PaymentChain; identity: IdentityChain; label: string }>;
@@ -76,6 +80,8 @@ export function httpApi(): Api {
     checkout: (productId, as) => call('/api/shop/checkout', { method: 'POST', body: JSON.stringify({ productId, as }) }),
     buy: (productId) => call('/api/agent/buy', { method: 'POST', body: JSON.stringify({ productId }) }),
     decline: () => call('/api/agent/decline', { method: 'POST' }),
+    allow: (signature) => call('/api/agent/allow', { method: 'POST', body: JSON.stringify({ signature }) }),
+    runAgent: () => call('/api/agent/run', { method: 'POST' }),
     receipt: (id) => call(`/api/receipts/${encodeURIComponent(id)}`),
     async chains() {
       const [{ ConcordiumGRPCWebClient }, { grpcPaymentChain, grpcIdentityChain }] = await Promise.all([

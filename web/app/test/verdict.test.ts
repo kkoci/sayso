@@ -34,6 +34,13 @@ describe('verdict', () => {
     expect(o.rows.find((r) => r.key === 'limit')!.text).toMatch(/price on this receipt was changed/);
   });
 
+  it('over the limit with a one-time approval: "Within the limit" says you approved it once', async () => {
+    const w = await sampleWorld({ overLimit: true });
+    const o = await verify(w.receipt, w, true);
+    expect(o.kind).toBe('allowed');
+    expect(o.rows.find((r) => r.key === 'limit')!.text).toBe('Over the limit, you approved it once. 80 CCD against a 50 CCD limit.');
+  });
+
   it('a network failure is not reported as a forged receipt', async () => {
     const w = await sampleWorld();
     const down = { ...w.payment, block: async () => { throw new Error('fetch failed: network unavailable'); } };

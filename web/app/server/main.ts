@@ -5,6 +5,9 @@
 //   SHOP_KEY_FILE   the SHOP account's key file, for the shop's quote signatures (never logged,
 //                   never sent anywhere; checked against SHOP's on-chain keys at start)
 //   CONCORDIUM_NODE default grpc.testnet.concordium.com:20000
+//   AGENT_MODE      script (default, a fixed plan for safe recording) or llm (Claude, needs
+//                   ANTHROPIC_API_KEY or an `ant auth login` profile; the key is never logged)
+//   AGENT_MODEL     default claude-opus-5-5
 //
 // State (permission, feed, receipts) lives in out/app/ (git-ignored).
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -14,10 +17,13 @@ import {
   AccountAddress, BlockHash, buildAccountSigner, buildBasicAccountSigner, parseWallet, signMessage, verifyMessageSignature,
   type AccountSigner,
 } from '@concordium/web-sdk';
-import { idSignMessage, quoteId, type Mandate, type SpikeReceipt } from '@mandate/receipt';
+import { idSignMessage, quoteId, type SpikeReceipt } from '@mandate/receipt';
 import { grpcClient, TESTNET_GENESIS } from '@mandate/verifier/chain';
 import { sdkIdentityChain, wasmPresentationVerifier } from '@mandate/verifier/identity-chain';
-import { createServer, PlainError, type EnforcerClient, type Store } from './app.js';
+import Anthropic from '@anthropic-ai/sdk';
+import { createServer, type Store } from './app.js';
+import { enforcerClient } from './enforcer-client.js';
+import type { CreateMessage } from './agent-llm.js';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 const OUT = join(ROOT, 'out/app');
@@ -41,7 +47,9 @@ function fileStore(): Store {
     permission: saved.permission ?? null,
     events: saved.events ?? [],
     pending: saved.pending ?? null,
+    pendingQuote: saved.pendingQuote ?? null,
     shopChecked: saved.shopChecked ?? false,
+    goal: saved.goal,
     receipts: new Proxy(receipts, {
       get(target, prop) {
         if (prop === 'set') {
@@ -55,56 +63,16 @@ function fileStore(): Store {
       },
     }),
     save() {
-      writeFileSync(statePath, JSON.stringify({ permission: store.permission, events: store.events, pending: store.pending, shopChecked: store.shopChecked }, null, 2));
+      writeFileSync(statePath, JSON.stringify({ permission: store.permission, events: store.events, pending: store.pending, pendingQuote: store.pendingQuote, shopChecked: store.shopChecked, goal: store.goal }, null, 2));
     },
   };
   return store;
 }
 
-async function enforcerFetch(path: string, init?: RequestInit) {
-  const r = await fetch(new URL(path, ENFORCER), { ...init, signal: AbortSignal.timeout(path.startsWith('/spike') ? 240_000 : 8_000) });
-  const body = (await r.json().catch(() => ({}))) as Record<string, unknown>;
-  return { status: r.status, body };
-}
-
-/** Enforcer refusals, said plainly. The technical reason goes to the server log only. */
-function plain(status: number, error: string): PlainError {
-  console.error(`[app-server] enforcer ${status}: ${error}`);
-  if (/revoked/.test(error)) return new PlainError(403, 'Blocked. You stopped your agent.');
-  if (/over the mandate cap|per-item cap/.test(error)) return new PlainError(422, 'That is over your limit. Nothing was paid.');
-  if (status === 409) return new PlainError(409, 'Your agent is still paying for something else. Try again in a minute.');
-  if (/broadcast disabled/.test(error)) return new PlainError(403, "Payments are switched off on this computer's payment service. Nothing was paid.");
-  if (/expired/.test(error)) return new PlainError(422, 'Your permission has run out. Nothing was paid.');
-  if (/different spend key|compose hash|different spending|different control/.test(error)) return new PlainError(422, "Your permission was made for a different payment service. Give permission again.");
-  return new PlainError(502, 'The payment service said no. Nothing was paid.');
-}
-
-const enforcer: EnforcerClient = {
-  async keys() {
-    const { status, body } = await enforcerFetch('/keys');
-    if (status !== 200) throw new Error(`keys ${status}`);
-    const b = body as { spend: { public_key: string }; compose_hash: string };
-    return { spendKey: b.spend.public_key, composeHash: b.compose_hash };
-  },
-  async status(mandate) {
-    const { status, body } = await enforcerFetch('/mandates/status', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mandate }) });
-    if (status !== 200) throw new Error(`status ${status}: ${String(body.error ?? '')}`);
-    return { spent: String(body.spent), reserved: String(body.reserved), revoked: body.revoked !== null };
-  },
-  async revoke(mandate: Mandate, signature) {
-    const { status, body } = await enforcerFetch('/revoke', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mandate, signature }) });
-    if (status === 403) throw new PlainError(403, "Your wallet's signature didn't match this permission. Your agent is not stopped yet.");
-    if (status !== 200) throw plain(status, String(body.error));
-  },
-  async purchase(payload) {
-    if (!TOKEN) throw new PlainError(503, "This computer's payment service isn't set up for purchases yet. Nothing was paid.");
-    const { status, body } = await enforcerFetch('/spike/purchase', {
-      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(payload),
-    });
-    if (status !== 200) throw plain(status, String(body.error));
-    return body as unknown as { receipt: SpikeReceipt; purchase_id: string };
-  },
-};
+const enforcer = enforcerClient(
+  (path, init) => fetch(new URL(path, ENFORCER), { ...init, signal: AbortSignal.timeout(path.startsWith('/spike') ? 240_000 : 8_000) }),
+  TOKEN,
+);
 
 /** SHOP's quote signer, checked against SHOP's on-chain keys. The key never leaves this closure. */
 async function loadShopSigner(): Promise<((q: import('@mandate/receipt').Quote) => Promise<Record<string, Record<string, string>>>) | undefined> {
@@ -138,6 +106,15 @@ async function loadShopSigner(): Promise<((q: import('@mandate/receipt').Quote) 
 }
 
 const signQuote = await loadShopSigner();
+
+// The agent. The Anthropic client reads its credentials from the environment itself; this file
+// never reads, prints or forwards the key.
+const agentMode = process.env.AGENT_MODE === 'llm' ? 'llm' : 'script';
+let create: CreateMessage | undefined;
+if (agentMode === 'llm') {
+  const client = new Anthropic();
+  create = (params) => client.beta.messages.create(params);
+}
 const app = createServer({
   config: {
     shopName: 'Cellar & Co',
@@ -166,8 +143,9 @@ const app = createServer({
   },
   signQuote,
   store: fileStore(),
+  agent: { mode: agentMode, create },
 });
 
 const port = Number(process.env.APP_PORT ?? 8787);
 serve({ fetch: app.fetch, port, hostname: '127.0.0.1' });
-console.log(`[app-server] http://127.0.0.1:${port}  enforcer=${ENFORCER}  purchases=${TOKEN ? 'token set' : 'no token'}  shop-key=${signQuote ? 'loaded' : 'not loaded'}`);
+console.log(`[app-server] http://127.0.0.1:${port}  enforcer=${ENFORCER}  purchases=${TOKEN ? 'token set' : 'no token'}  shop-key=${signQuote ? 'loaded' : 'not loaded'}  agent=${agentMode}`);

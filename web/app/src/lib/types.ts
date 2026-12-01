@@ -7,6 +7,8 @@ export interface Product {
   category: string;
   /** Smallest token unit (microCCD), decimal string. */
   price: string;
+  /** The shop's own text. */
+  description: string;
 }
 
 export interface Permission {
@@ -36,6 +38,8 @@ export interface Escalation {
   shop: string;
   price: string;
   at: number;
+  /** The signed quote the approval must name. */
+  quoteId: string;
 }
 
 /** What the live screen shows. Money comes from the enforcer; null means "couldn't ask it". */

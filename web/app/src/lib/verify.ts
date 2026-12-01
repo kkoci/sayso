@@ -98,6 +98,7 @@ function proofs(r: SpikeReceipt, allChecks: CheckResult[], sample: boolean): Rec
       { label: 'Limit', value: `${money(m.cap)}, ${m.categories.join(', ')} only` },
       { label: 'Window', value: `${hhmm(m.not_before)} to ${hhmm(m.expiry)}` },
       { label: 'Reservation', value: short(r.reservation.tx), href: link(r.reservation.tx) },
+      ...(r.over_limit_approval ? [{ label: 'Allowed once', value: "signed by the person's account for this quote and amount" }] : []),
     ],
     sealed: [
       { label: 'Payment', value: short(r.payment.tx), href: link(r.payment.tx) },
@@ -117,7 +118,9 @@ function plainText(key: GroupKey, r: SpikeReceipt): string {
     }
     case 'agent': return 'The shopping agent they approved.';
     case 'shop': return 'Cellar & Co, a shop they approved.';
-    case 'limit': return `${money(r.quote.amount)} of a ${money(m.cap)} limit. ${cap(m.categories[0] ?? '')} only. Before ${hhmm(m.expiry) === '23:59' ? 'midnight' : hhmm(m.expiry)}.`;
+    case 'limit':
+      if (r.over_limit_approval) return `Over the limit, you approved it once. ${money(r.quote.amount)} against a ${money(m.cap)} limit.`;
+      return `${money(r.quote.amount)} of a ${money(m.cap)} limit. ${cap(m.categories[0] ?? '')} only. Before ${hhmm(m.expiry) === '23:59' ? 'midnight' : hhmm(m.expiry)}.`;
     case 'sealed': return 'The payment key lives in locked hardware the agent cannot touch. It signed this payment and nothing else.';
   }
 }

@@ -18,6 +18,19 @@ export function Live() {
   const { go } = useRoute();
   const [stopMsg, setStopMsg] = useState<{ text: string; problem?: boolean } | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendMsg, setSendMsg] = useState<string | null>(null);
+  const send = async () => {
+    setSending(true);
+    setSendMsg(null);
+    try {
+      await api.runAgent();
+    } catch (e) {
+      setSendMsg((e as Error).message);
+    } finally {
+      setSending(false);
+    }
+  };
 
   if (!live) {
     return (<><Header /><main className="live"><p className="empty" role="status">{liveProblem ?? 'Checking with the network…'}</p></main></>);
@@ -87,6 +100,8 @@ export function Live() {
                 <span className="sq" aria-hidden="true" />Stop my agent
               </button>
               <p className={`stop-note${stopMsg?.problem ? ' problem' : ''}`} role="status" aria-live="polite">{stopMsg?.text ?? 'Takes effect in seconds.'}</p>
+              <button className="btn btn-ghost btn-sm send" onClick={send} disabled={sending}>{sending ? 'Your agent is shopping…' : 'Send my agent shopping'}</button>
+              {sendMsg && <p className="stop-note problem" role="status">{sendMsg}</p>}
             </>
           )}
         </div>
@@ -100,7 +115,7 @@ export function Live() {
           {liveProblem && <p className="note" role="status">{liveProblem}</p>}
         </section>
       </main>
-      {live.pending && !stopped && b && <OverLimit pending={live.pending} cap={p.cap} spent={b.spent} />}
+      {live.pending && !stopped && b && <OverLimit pending={live.pending} cap={p.cap} spent={b.spent} principal={p.principal} />}
     </>
   );
 }
@@ -117,8 +132,26 @@ function FeedItem({ e }: { e: FeedEvent }) {
   );
 }
 
-export function OverLimit({ pending, cap, spent }: { pending: Escalation; cap: string; spent: string }) {
-  const { api } = useApp();
+export function OverLimit({ pending, cap, spent, principal }: { pending: Escalation; cap: string; spent: string; principal: string }) {
+  const { api, wallet, account, setAccount } = useApp();
+  const [busy, setBusy] = useState(false);
+  // "Allow this once": you sign this exact price in your wallet; the payment service checks your
+  // signature and only then signs the payment. Neither can do it alone.
+  const allow = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const acct = account ?? (await wallet.connect());
+      setAccount(acct);
+      if (!api.preview && acct !== principal) throw new Error('Switch your wallet to the account that gave this permission, then try again.');
+      const sig = await wallet.signApproval(acct, pending.quoteId, pending.price);
+      await api.allow(sig);
+    } catch (e) {
+      setMsg((e as Error).message || "The wallet didn't answer. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
   const [msg, setMsg] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => box.current?.focus(), []);
@@ -146,10 +179,7 @@ export function OverLimit({ pending, cap, spent }: { pending: Escalation; cap: s
           <p>Your limit is {money(cap)} and {money(spent)} is spent. It can't buy this without you.</p>
         </div>
         <div className="modal-actions">
-          <span className="tip-wrap">
-            <button className="btn btn-ghost is-off" aria-disabled="true" aria-describedby="allow-tip" onClick={(e) => e.preventDefault()}>Allow this once</button>
-            <span className="tip" id="allow-tip" role="tooltip">Not available yet. Allowing needs your approval and your agent's together, and that part isn't built.</span>
-          </span>
+          <button className="btn btn-ghost" onClick={allow} disabled={busy}>{busy ? 'Approve in your wallet…' : 'Allow this once'}</button>
           <button className="btn btn-main" onClick={decline}>Not this time</button>
         </div>
         {msg && <p className="fine" role="status">{msg}</p>}
