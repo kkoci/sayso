@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useApp } from '../App.js';
 import { Bottle, Check, Cross, EyeOff, Shield } from '../components/Icons.js';
 import { money } from '../lib/money.js';
-import type { CheckoutView, Product } from '../lib/types.js';
+import type { CheckoutView, LiveState, Product } from '../lib/types.js';
 
 const TICK_MS = 250;
 
@@ -23,16 +23,31 @@ function useStagger(n: number, key: string): number {
   return shown;
 }
 
+/** What the agent is doing at this shop, from the live state: nobody presses anything here. */
+type AgentStatus =
+  | { kind: 'waiting' }
+  | { kind: 'paying'; productId: string }
+  | { kind: 'bought'; productId: string; receiptId?: string; key: string }
+  | { kind: 'asked' | 'blocked'; productId: string; detail: string; key: string };
+
+function statusOf(live: LiveState | null): AgentStatus {
+  if (!live?.permission) return { kind: 'waiting' };
+  if (live.paying) return { kind: 'paying', productId: live.paying.productId };
+  const e = live.events.find((x) => x.productId && (x.kind === 'bought' || x.kind === 'asked' || x.kind === 'blocked'));
+  if (!e?.productId) return { kind: 'waiting' };
+  if (e.kind === 'bought') return { kind: 'bought', productId: e.productId, receiptId: e.receiptId, key: e.id };
+  return { kind: e.kind as 'asked' | 'blocked', productId: e.productId, detail: e.detail, key: e.id };
+}
+
 export function Shop() {
   const { api, live } = useApp();
   const [products, setProducts] = useState<Product[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [chosen, setChosen] = useState('rioja');
   const [bot, setBot] = useState<CheckoutView | null>(null);
-  const [agent, setAgent] = useState<CheckoutView | null>(null);
-  const [agentState, setAgentState] = useState<'idle' | 'checking' | 'paying'>('idle');
-  const [result, setResult] = useState<{ text: string; receiptId?: string } | null>(null);
+  const [views, setViews] = useState<Record<string, CheckoutView>>({});
   const hasAgent = !!live?.permission;
+  const status = statusOf(live);
+  const productId = status.kind === 'waiting' ? 'rioja' : status.productId;
 
   useEffect(() => {
     api.products().then(setProducts).catch((e: Error) => setProblem(e.message));
@@ -40,41 +55,25 @@ export function Shop() {
     api.checkout('rioja', 'unknown').then(setBot).catch(() => setBot(null));
   }, [api]);
 
-  const revoked = !!live?.budget?.revoked;
-  const spent = live?.budget?.spent;
+  // The shop's own check of the agent for the bottle it is on, asked when the agent arrives
+  // (waiting or paying), when it is asked about, or when it is blocked. Kept per bottle, so a paid
+  // bottle keeps the answer it had at checkout.
+  const viewKey = `${productId}:${status.kind === 'bought' || status.kind === 'paying' ? 'pay' : status.kind}:${live?.permission?.mandateId}:${live?.budget?.revoked}`;
   useEffect(() => {
-    if (!hasAgent) { setAgent(null); return; }
+    if (!hasAgent) return;
+    if (views[viewKey]) return;
+    if (status.kind === 'bought' && views[`${productId}:pay:${live?.permission?.mandateId}:${live?.budget?.revoked}`]) return;
     let gone = false;
-    setAgentState('checking');
-    api.checkout(chosen, 'agent')
-      .then((v) => { if (!gone) setAgent(v); })
-      .catch((e: Error) => { if (!gone) { setAgent(null); setResult({ text: e.message }); } })
-      .finally(() => { if (!gone) setAgentState('idle'); });
+    api.checkout(productId, 'agent')
+      .then((v) => { if (!gone) setViews((m) => ({ ...m, [viewKey]: v })); })
+      .catch((e: Error) => { if (!gone) setProblem(e.message); });
     return () => { gone = true; };
-  }, [api, chosen, hasAgent, revoked, spent, live?.permission?.mandateId]);
+  }, [api, viewKey, hasAgent]);
 
-  const shown = useStagger(agent?.lines.length ?? 0, `${chosen}:${agent?.ok}:${agent?.lines.length}:${revoked}`);
+  const agent = views[viewKey] ?? null;
+  const shown = useStagger(agent?.lines.length ?? 0, viewKey);
   const allShown = !!agent && shown >= agent.lines.length;
-
-  const pay = async () => {
-    setAgentState('paying');
-    setResult(null);
-    try {
-      const r = await api.buy(chosen);
-      if (r.status === 'bought') setResult({ text: 'Paid. ', receiptId: r.receiptId });
-      else if (r.status === 'needs_you') setResult({ text: 'The agent is asking its person.' });
-      else if (r.status === 'refused') setResult({ text: 'We said no to this agent.' });
-      else if (r.status === 'no_quote') setResult({ text: "We can't sign a price right now." });
-      else if (r.status === 'error') setResult({ text: r.message });
-    } catch (e) {
-      setResult({ text: (e as Error).message });
-    } finally {
-      setAgentState('idle');
-    }
-  };
-
-  const product = products?.find((p) => p.id === chosen);
-  const overLimit = agent && !agent.ok && agent.lines.some((l) => l.key === 'allowed' && !l.ok) && !revoked;
+  const product = useMemo(() => products?.find((p) => p.id === productId), [products, productId]);
 
   return (
     <div className="shop-page">
@@ -88,11 +87,11 @@ export function Shop() {
           {problem && <p className="rail-msg" role="status">{problem}</p>}
           <div className="products">
             {(products ?? []).map((p) => (
-              <button key={p.id} className={`product${p.id === chosen ? ' chosen' : ''}`} onClick={() => { setChosen(p.id); setResult(null); }} aria-pressed={p.id === chosen}>
+              <div key={p.id} className={`product${hasAgent && p.id === productId && status.kind !== 'waiting' ? ' chosen' : ''}`}>
                 <div className="img"><Bottle size={132} /></div>
                 <p className="name">{p.name}</p>
                 <p className="p">{money(p.price)}</p>
-              </button>
+              </div>
             ))}
           </div>
         </section>
@@ -109,11 +108,11 @@ export function Shop() {
           </div>
           <div className="rail-card agent" aria-live="polite">
             <p className="who">
-              <span>Shopping agent</span>
-              {agent && allShown && (agent.ok ? <span className="ok">Verified</span> : <span className="no">Not allowed</span>)}
+              <span>Sayso shopping agent</span>
+              {agent && allShown && (agent.ok || status.kind === 'bought' ? <span className="ok">Verified</span> : <span className="no">Not allowed</span>)}
             </p>
             {!hasAgent && <p>No shopping agent yet. Its person gives it permission in Sayso first.</p>}
-            {hasAgent && !agent && <p>{agentState === 'checking' ? 'Checking with the network…' : 'Waiting for a shopping agent.'}</p>}
+            {hasAgent && !agent && <p>Checking with the network…</p>}
             {agent && (
               <ul className="ticks">
                 {agent.lines.slice(0, shown).map((l) => (
@@ -126,29 +125,32 @@ export function Shop() {
             )}
             {agent && allShown && product && (
               <>
-                {!agent.ok && <p>{overLimit ? 'This is over what they allowed. Their agent has to ask them.' : agent.refusal}</p>}
                 <div className="order settle"><span>{product.name}</span><strong>{money(product.price)}</strong></div>
-                {agent.ok && (
-                  <button className="btn btn-main settle" onClick={pay} disabled={agentState !== 'idle'}>
-                    {agentState === 'paying' ? 'Paying…' : `Agent pays ${money(product.price)}`}
-                  </button>
-                )}
-                {overLimit && (
-                  <button className="btn btn-ghost settle" onClick={pay} disabled={agentState !== 'idle'}>Agent asks its person</button>
-                )}
-                {!agent.ok && !overLimit && (
-                  <button className="btn btn-ghost settle" onClick={pay} disabled={agentState !== 'idle'}>Agent tries to pay {money(product.price)}</button>
-                )}
+                <AgentLine status={status} />
               </>
-            )}
-            {result && (
-              <p className="rail-msg settle" role="status">
-                {result.text}{result.receiptId && <Link to={`/r/${result.receiptId}`}>See the receipt</Link>}
-              </p>
             )}
           </div>
         </aside>
       </main>
     </div>
   );
+}
+
+function AgentLine({ status }: { status: AgentStatus }) {
+  switch (status.kind) {
+    case 'waiting':
+      return <p className="agent-status" role="status">Waiting for the agent to choose.</p>;
+    case 'paying':
+      return <p className="agent-status paying" role="status"><span className="dot" aria-hidden="true" />Your agent is paying…</p>;
+    case 'bought':
+      return (
+        <p className="agent-status paid settle" role="status">
+          <Check className="tick-ok" /> Paid. {status.receiptId && <Link to={`/r/${status.receiptId}`}>Receipt</Link>}
+        </p>
+      );
+    case 'asked':
+      return <p className="agent-status settle" role="status">This is over what they allowed. The agent is asking its person.</p>;
+    case 'blocked':
+      return <p className="agent-status settle" role="status">{status.detail}</p>;
+  }
 }

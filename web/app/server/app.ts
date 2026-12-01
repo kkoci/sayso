@@ -63,6 +63,8 @@ export interface Store {
   agentRunning?: boolean;
   /** Sent shopping at least once under this permission. */
   agentStarted?: boolean;
+  /** The payment in flight, for the shop's live status. */
+  paying?: { productId: string; item: string; price: string } | null;
   receipts: Map<string, SpikeReceipt>;
   save(): void;
 }
@@ -135,6 +137,7 @@ export function createServer(d: ServerDeps): Hono {
       events: [...d.store.events].reverse(),
       pending: d.store.pending,
       agentActive: !!p && (!!d.store.agentStarted || !!d.store.agentRunning),
+      paying: d.store.paying ?? null,
     };
     if (p) {
       try {
@@ -327,7 +330,7 @@ export function createServer(d: ServerDeps): Hono {
       }, { limits: false });
       if (!g.ok) {
         const why = g.code === 'stopped' ? `Blocked. You stopped your agent, so ${shopName} said no.` : `Blocked. ${plainRefusal(g)}`;
-        addEvent('blocked', `Tried to buy ${product.name}`, why);
+        addEvent('blocked', `Tried to buy ${product.name}`, why, { productId: product.id });
         return { status: 'refused', message: why };
       }
       if (!d.signQuote) {
@@ -343,26 +346,30 @@ export function createServer(d: ServerDeps): Hono {
       const qid = quoteId(quote); // validates
       const quoteSignature = await d.signQuote(quote);
       try {
+        d.store.paying = { productId: product.id, item: product.name, price: product.price };
+        void changed();
         const r = await d.enforcer.purchase({ mandate: p.mandate, quote, quoteSignature, mandateSignature: p.mandateSignature, identityProof: p.identityProof, agentCard: d.agentCard });
+        d.store.paying = null;
         d.store.receipts.set(r.purchase_id, r.receipt);
-        addEvent('bought', `Bought ${product.name}`, `${money(product.price)} at ${shopName}.`, { receiptId: r.purchase_id });
+        addEvent('bought', `Bought ${product.name}`, `${money(product.price)} at ${shopName}.`, { receiptId: r.purchase_id, productId: product.id });
         return { status: 'bought', receiptId: r.purchase_id, message: `Paid ${money(product.price)} for ${product.name}.` };
       } catch (e) {
         if (e instanceof PlainError && e.code === 'over_limit') {
           d.store.pending = { productId: product.id, item: product.name, shop: shopName, price: product.price, at: now(), quoteId: qid };
           d.store.pendingQuote = { quote, quoteSignature };
-          addEvent('asked', `Asked you about ${article(money(product.price))} ${money(product.price)} bottle`, asked(product, by));
+          addEvent('asked', `Asked you about ${article(money(product.price))} ${money(product.price)} bottle`, asked(product, by), { productId: product.id });
           return { status: 'needs_you', message: "The payment service refused: it is over your person's limit. Nothing was paid. Your person has been asked." };
         }
         throw e;
       }
     } catch (e) {
       const msg = e instanceof PlainError ? e.message : 'Something went wrong. Nothing was paid.';
-      if (e instanceof PlainError && e.code === 'stopped') addEvent('blocked', `Tried to buy ${product.name}`, 'Blocked. You stopped your agent.');
+      if (e instanceof PlainError && e.code === 'stopped') addEvent('blocked', `Tried to buy ${product.name}`, 'Blocked. You stopped your agent.', { productId: product.id });
       else addEvent('problem', `Couldn't buy ${product.name}`, msg);
       if (!(e instanceof PlainError)) console.error('[app-server] purchase:', (e as Error).message);
       return { status: 'error', message: msg };
     } finally {
+      d.store.paying = null;
       void changed();
     }
   }
@@ -436,6 +443,8 @@ export function createServer(d: ServerDeps): Hono {
     const body = (await c.req.json().catch(() => null)) as { signature?: AccountSignatureMap } | null;
     if (!body?.signature) throw new PlainError(400, "The wallet didn't sign. Nothing was paid.");
     try {
+      d.store.paying = { productId: pend.productId, item: pend.item, price: pend.price };
+      void changed();
       const r = await d.enforcer.purchase({
         mandate: p.mandate, quote: pq.quote, quoteSignature: pq.quoteSignature, mandateSignature: p.mandateSignature,
         identityProof: p.identityProof, overLimitApproval: body.signature, agentCard: d.agentCard,
@@ -443,7 +452,8 @@ export function createServer(d: ServerDeps): Hono {
       d.store.receipts.set(r.purchase_id, r.receipt);
       d.store.pending = null;
       d.store.pendingQuote = null;
-      addEvent('bought', `Bought ${pend.item}`, `${money(pend.price)} at ${pend.shop}. You allowed it once.`, { receiptId: r.purchase_id });
+      d.store.paying = null;
+      addEvent('bought', `Bought ${pend.item}`, `${money(pend.price)} at ${pend.shop}. You allowed it once.`, { receiptId: r.purchase_id, productId: pend.productId });
       return c.json({ ok: true, receiptId: r.purchase_id });
     } catch (e) {
       if (e instanceof PlainError && (e.code === 'expired' || e.code === 'stopped')) {

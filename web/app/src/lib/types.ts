@@ -30,6 +30,8 @@ export interface FeedEvent {
   title: string;
   detail: string;
   receiptId?: string;
+  /** The product a purchase event is about (bought, asked, blocked). */
+  productId?: string;
 }
 
 export interface Escalation {
@@ -59,6 +61,8 @@ export interface LiveState {
   pending: Escalation | null;
   /** The agent has been sent shopping under this permission (it holds it until Stop). */
   agentActive: boolean;
+  /** A payment the enforcer is making right now. */
+  paying: null | { productId: string; item: string; price: string };
 }
 
 export type GateLineView = { key: 'adult' | 'allowed' | 'name'; ok: boolean; text: string; detail: string };
