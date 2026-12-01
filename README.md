@@ -69,6 +69,12 @@ pnpm verify check-payment --receipt r.json
   time of the last finalized Concordium block; the TDX host controls the guest's clock.
 - Run-1 hard caps: at most 1 CCD per purchase, `pay_to` must be the configured SHOP account.
 
+## Path to production
+
+- With a Concordium PLT stablecoin, prices show in £ or €; the protocol doesn't change.
+- A mandate contract replaces the enforcer's budget and Stop bookkeeping (spec "Contract: who may call what").
+- Concordium's protocol-level locks (roadmap) would stop a reserved payment at the instant of a revoke.
+
 ## Pre-existing vs new code
 
 Everything in this repository was written for the hackathon, starting 17 Nov 2026, except:
