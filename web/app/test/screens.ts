@@ -48,6 +48,10 @@ await shot('sayso-7-tamper-price', '/r/sample?preview=1', async (p) => {
 }, true);
 await shot('sayso-8-split', '/live?preview=1&demo=split&empty=1', async (p) => { await p.getByText('Agent pays').waitFor(); });
 await shot('sayso-9-live-empty', '/live?preview=1&empty=1');
+await shot('sayso-10-receipt-allowed-once', '/r/sample-allowed?preview=1', async (p) => {
+  await p.getByText('Yes. It was allowed.').waitFor({ timeout: 20000 });
+  await p.getByRole('button', { name: 'Show proof' }).nth(3).click();
+}, true);
 
 await browser.close();
 if (errors.length) {

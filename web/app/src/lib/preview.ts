@@ -37,7 +37,9 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean } = {}): A
     state.events.unshift(ev(Math.floor(Date.now() / 1000), kind, title, detail, receiptId));
     push();
   };
-  const sample = import('@mandate/verifier/sample').then((m) => m.sampleWorld());
+  const mod = import('@mandate/verifier/sample');
+  const worlds = { sample: mod.then((m) => m.sampleWorld()), 'sample-allowed': mod.then((m) => m.sampleWorld({ overLimit: true })) };
+  let current: keyof typeof worlds = 'sample';
 
   const view = (product: Product, as: 'unknown' | 'agent'): CheckoutView => {
     if (as === 'unknown') return { who: 'unknown', ok: false, refusal: 'We only sell wine to agents a verified adult has approved.', lines: [], product };
@@ -119,11 +121,12 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean } = {}): A
       await this.buy('barolo');
       return { mode: 'script' as const };
     },
-    async receipt(): Promise<SpikeReceipt> {
-      return structuredClone((await sample).receipt);
+    async receipt(id): Promise<SpikeReceipt> {
+      current = id === 'sample-allowed' ? 'sample-allowed' : 'sample';
+      return structuredClone((await worlds[current]).receipt);
     },
     async chains() {
-      const w = await sample;
+      const w = await worlds[current];
       return { payment: w.payment, identity: w.identity, label: 'sample chain (preview)' };
     },
     async reset() {},
