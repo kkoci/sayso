@@ -366,7 +366,7 @@ export function createServer(d: ServerDeps): Hono {
     requestPurchase: (id) => requestPurchase(id, 'agent'),
   };
 
-  /** Run the agent once. Script: check the shop, buy the Rioja, then try the Barolo. */
+  /** Run the agent once. Script: check the shop, buy the Rioja (unless already bought), then try the Barolo. */
   async function runAgent(): Promise<void> {
     const mode = d.agent?.mode ?? 'script';
     if (mode === 'llm') {
@@ -377,7 +377,9 @@ export function createServer(d: ServerDeps): Hono {
       return;
     }
     await tools.checkShop();
-    await tools.requestPurchase('rioja');
+    // Don't buy the same bottle twice under one permission (e.g. after the shop's "Agent pays").
+    const bought = (name: string) => d.store.events.some((e) => e.kind === 'bought' && e.title === `Bought ${name}`);
+    if (!bought(PRODUCTS[0]!.name)) await tools.requestPurchase('rioja');
     await tools.requestPurchase('barolo');
   }
 

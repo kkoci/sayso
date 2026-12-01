@@ -82,6 +82,15 @@ describe('scripted agent (AGENT_MODE=script)', () => {
     expect(s.events.map((e) => e.kind)).toEqual(['asked', 'bought', 'shop', 'looking', 'looking']);
     expect(s.pending).toMatchObject({ productId: 'barolo' });
   });
+
+  it('after the shop button bought the Rioja, the script does not buy it again; it goes straight to the Barolo', async () => {
+    const h = await harness({ agent: { mode: 'script' } });
+    await h.givePermission();
+    expect((await h.post('/api/agent/buy', { productId: 'rioja' })).body).toMatchObject({ status: 'bought' });
+    await h.runAgent();
+    expect((await h.paid()).map((t) => t.amount)).toEqual([30_000_000n]);
+    expect((await h.live()).pending).toMatchObject({ productId: 'barolo' });
+  });
 });
 
 describe('Allow this once, through the app', () => {

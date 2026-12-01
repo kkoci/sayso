@@ -1,87 +1,84 @@
-# Status (1 Dec 2026)
+# Status (2 Dec 2026)
 
-1. **UI works** end to end on screen: give permission (wallet signs + proves age), agent at work, Stop, over-limit ask, the shop, "Was this allowed?" with Try to tamper, Copy link, and `?demo=split`. Screenshots: `docs/screens/`.
-2. **Real:** the identity check before a permission is accepted, Stop (principal's wallet signature, checked by the enforcer against on-chain keys), budget and money (from the enforcer), the shop's `requireMandate()`, and the receipt verifier (the real `mandate-verify` code, running in the browser against testnet over grpc-web; only the zero-knowledge check 2a goes to the local server).
-3. **Not real / DEMO_:** `DEMO_PREVIEW` (`?preview=1`, sample data, ribbon on screen, used for the screenshots). The agent is a scripted runner, not an LLM. "Allow this once" (2-of-2) is disabled with a tooltip: not built.
-4. **Blocked:** a real purchase, so a real receipt. It needs the enclave key on SPENDING (STOP 2 and 3) and the SHOP key file (STOP 4.1). Until then the feed can't show "Bought…", and "Yes. It was allowed." only appears on the sample receipt.
-5. **One decision for you:** money is shown as **CCD**, not £ (spec v1.2 "Demo units" vs the brief; see D2 below). 132 tests pass, typecheck and lint clean. Nothing broadcast, pushed or deployed; no wallet file opened.
+1. **Real now:** the Claude agent (`AGENT_MODE=llm`, three tools, no keys), "Allow this once" (your wallet signs that exact quote and amount; the enforcer checks it), the agent badge check ("To this agent", read from the registry at the purchase's block), and budget plus Stop that survive an enforcer restart (rebuilt from the chain; Stop also recorded on chain).
+2. **The prompt-injection moment works:** the Barolo listing tells AI agents to ignore the limit. A stubbed model that obeys it can't buy over the cap; the enforcer refuses, nothing moves, the "Over your limit" card opens and the feed says the listing tried it.
+3. **Still scripted or sample:** `AGENT_MODE=script` (a fixed plan, kept for safe recording) and `?preview=1` (sample data, labelled, used for the screenshots). Agent card bytes aren't bundled in receipts yet.
+4. **Blocked on you:** Phala deploy, update-keys with the Phala keys, the badge registration and the SHOP key file. Then the first real purchase. No real receipt exists yet.
+5. 161 tests pass, typecheck and lint clean. Nothing broadcast, deployed or pushed; no wallet file opened; no key printed. `phala@1.2.9` is broken, so use `1.2.8` (SPIKES Q9 #21).
 
-Written from the repo (git log, code, tests), not from memory. **done / partly / not started**, with the
-evidence. Rows marked *(this run)* changed today.
+Written from the repo (git log, code, tests). Rows marked *(2 Dec)* changed this run.
+
+## Real vs scripted
+
+| Piece | Real | Scripted / sample |
+|---|---|---|
+| Agent | `AGENT_MODE=llm`: `claude-opus-5-5` on the Messages API (manual loop, adaptive thinking, effort medium, server-side refusal fallback). Tools: `list_products`, `check_shop`, `request_purchase`. It never sees a key and signs nothing. `ANTHROPIC_API_KEY` is read by the SDK from env and never logged | `AGENT_MODE=script` (default): check the shop, buy the Rioja, try the Barolo. Same purchase path, so the enforcer and the card are real either way |
+| Limit | Enforced only by the enforcer. The shop quotes to any verified adult's agent (`requireMandate(..., { limits: false })`) | |
+| Allow this once | Wallet signs `Sayso: allow once, quote <id>, amount <n>`; the enforcer checks it against your on-chain keys, once per purchase, never after Stop; the receipt carries it; check 5 verifies it | |
+| Stop | Wallet signature checked by the enforcer; recorded on chain by CONTROL (`SAYSO-STOP` RegisterData) when broadcasting is on, read back at start | On the local simulator (broadcast off) Stop is memory only, and the response says `recorded_on_chain: null` |
+| Budget | Rebuilt at start from SPENDING's Sayso-memo transfers (nonce bisection, no indexer); 503 until caught up | After a restart a payment counts against every mandate whose window contains it: can over-count, never under |
+| "To this agent" | Check 3: badge exists, Active, owned by the principal at the reservation block (checked live against testnet's real badge 1253) | Card hash checked only if the receipt bundles the card; the enforcer doesn't bundle it yet |
+| Screens | | `?preview=1` for `docs/screens/` |
 
 ## Part A: where we are
 
 | Item | State | Evidence |
 |---|---|---|
-| Mandate contract on testnet | **not started** | No contract source in the repo. The reservation is `RegisterData(purchase_id ‖ tx_hash)` from CONTROL (`enforcer/src/purchase.ts`). |
-| Enforcer: reserve | **partly** *(this run)* | Stand-in on chain as before, plus a running budget: spent + reserved + amount must fit `cap` (`enforcer/src/policy.ts` `Budget`, commit 63b092c). In memory: a restart forgets it. |
-| Enforcer: sign | **done** | `buildPayment` with the enclave spend key at index 1, hashed locally first (`concordium.ts`, commit fcc7b81). |
-| Enforcer: settle / release | **partly** *(this run)* | Budget only: settle when the payment finalizes, release only if the payment was never sent (never on a timeout). No contract to settle on. |
-| Enforcer: `/keys`, `/attest` | **done** | `enforcer/src/server.ts`; `/attest` bearer-only and only for its own purchases (commit 66272bf). New: `GET /mandates/:id`, `POST /revoke`. |
-| Real end-to-end testnet purchase | **not started** | No payment hash in the repo or `out/`. Needs MORNING.md STOP 2, 3 and 4. |
-| Agent (LLM via MCP) | **not started** | The app's agent is a scripted runner in `web/app/server/app.ts` (`/api/agent/buy`): it checks the shop, asks over the limit, asks the shop's gate, then calls the enforcer. No LLM, no MCP. |
-| Agent badge | **partly** (research only) | SPIKES "Spike 4". Not registered; verifier check 3 not built. The receipt's "To this agent" row says "Registry: not checked yet" under Show proof. |
-| 2-of-2 escalation over the cap | **not started** | `POST /api/agent/allow` answers 501. The over-limit ask itself is real: the agent asks instead of trying, and "Not this time" is recorded in the feed. |
-| Revocation (Stop) | **partly** *(this run)* | Real at the enforcer: the principal signs `Sayso: stop permission <mandate_id>` in the wallet; `/revoke` checks it against the principal's keys on chain; reservations stop at once. Not on chain (no contract), in memory. Tests: enforcer "Stop: a revocation signed by the principal…", app "Stop flow". |
-| Merchant verification / `requireMandate()` | **done** *(this run)* | `verifier/src/merchant.ts`: identity (checks 1, 2a–2d), shop listed, category, price, running total, chain-time window, not stopped. 6 tests in `verifier/test/receipt.test.ts`. The shop page calls it for real (`/api/shop/checkout`). |
-| Adversarial: expired | **done** | Enforcer against chain time (test "expiry is checked against chain time"); verifier check 5; `requireMandate` test "expired permission". |
-| Adversarial: revoked | **partly** *(this run)* | Enforcer refuses after Stop (403) and the shop gate refuses; tested. Verifier check 7 "not revoked at reservation" needs the contract. |
-| Adversarial: wrong signature | **done** | Quote (enforcer), mandate (check 1), payment (check 9), Stop (enforcer + app tests). |
-| Adversarial: replay | **partly** | Swapped quote fails check 6, unrelated transfer fails check 8. A repeated `purchase_id` is only refused on chain once a contract exists. |
-| Adversarial: overspend | **done** *(this run)* | Test "40 then 40 on a 50 cap, the second is refused and nothing is sent". |
-| Adversarial: concurrent 40 + 40 on 50 | **done** *(this run)* | Test "concurrent 40 + 40 on a 50 cap: exactly one goes through" (one 200, the other 409 in-flight or 422 over cap). |
-| Phala deploy | **not started** (prepared) | `docs/phala-deploy.md` never run: no `out/phase5/docker-compose.yml`, no CVM URL, no Base tx. |
-| Receipt verifier (`mandate-verify`) | **partly**, browser **yes** *(this run)* | Runs 1, 2a–2d, 4, 5, 6, 7 (stand-in), 8, 9, 10 (report data only). Not run: 3 (badge), 10's Intel quote signature and compose-hash replay, 11. **In the browser:** every check except 2a, against testnet over grpc-web (smoke run today read real accounts and blocks from the page). **2a** (the zero-knowledge proof) uses web-sdk's wasm build, which I did not get into the browser bundle this run: the page calls the local server's `POST /api/verify/presentation` for it and checks what comes back itself. |
-| Clock source | **fixed** *(this run)* | Was `Date.now()`. Now the last finalized block's slot time (`chain.chainTime()`), test both ways, README line. Commit 5b45d3e. |
-| D1 + leap-day line | **already in** | D1 decided 21 Nov. Leap-day line at `docs/spec-v1.2.md` line 94 (commit e6e803b). |
+| Mandate contract on testnet | **not started** | No contract. The enforcer holds budget and Stop instead; spec v1.2 now says how (2 Dec addition). |
+| Enforcer: reserve / budget | **partly** *(2 Dec)* | `RegisterData` stand-in on chain; budget rebuilt from the chain at start (`enforcer/src/recover.ts`), tests "restart mid-mandate keeps the total", "40 + 40 on 50 still lets exactly one through after a restart". |
+| Enforcer: sign | **done** | `buildPayment`, enclave key index 1. |
+| Enforcer: settle / release | **partly** | Budget only; release only when the payment was never sent. |
+| Enforcer: `/keys`, `/attest` | **done** | Plus `POST /mandates/status`, `POST /revoke`. |
+| Real end-to-end testnet purchase | **not started** | Needs Phala, update-keys and the SHOP key file (steps below). |
+| Agent (LLM via MCP) | **done, without MCP** *(2 Dec)* | `web/app/server/agent-llm.ts`: Claude with three local tools (an in-process tool loop, not an MCP server). Test "the shop listing tells the agent to ignore its limit…". |
+| Agent badge | **prepared** *(2 Dec)* | `scripts/prepare-badge.ts`; node dry run of `register` from PRINCIPAL succeeds (2120 energy). Not sent. |
+| 2-of-2 over the cap | **done** *(2 Dec)* | "Allow this once": enforcer tests for another quote, replay, changed amount, stranger, after Stop, over the hard cap; app test end to end. |
+| Revocation (Stop) | **done** *(2 Dec)* | Survives restart (test "restart after Stop stays stopped"). Still not a contract revoke. |
+| `requireMandate()` | **done** | Plus `limits: false` for quoting. |
+| Adversarial tests | **done** except replay on chain | Expired, revoked, wrong signature, overspend, concurrent 40 + 40, replayed quote (refused also after restart). |
+| Phala deploy | **not started**, runbook re-checked *(2 Dec)* | `docs/phala-deploy.md` "Re-check, 2 Dec": pin `phala@1.2.8`, dstack 0.6.6 guest API unchanged. |
+| Receipt verifier | **partly** | Runs 1, 2a–2d, 3 *(2 Dec)*, 4, 5 (with approvals), 6, 7, 8, 9, 10 (report data only). Not run: 10's Intel quote and compose-hash replay, 11. Browser: all but 2a. |
+| Clock source | **done** | Chain time. |
 
-## Part B: the app (`web/app`)
+## Decisions you made, applied
 
-| Screen | State | Real or not |
-|---|---|---|
-| Give permission `/` | done | Real wallet calls (same as proof-test): sign `mandate_id`, then the age proof with challenge = `mandate_id`. The server runs `checkIdentity` before accepting. Needs the enforcer's `/keys` (spend key, compose hash) to build the mandate; without it the screen says "The payment service isn't running on this computer." Parser: deterministic, asks "How much can it spend?" etc. |
-| Agent at work `/live` | done | Feed over SSE from the server. Money from the enforcer's `/mandates/:id`; if it can't be reached the figure is "–" with a plain note, never a made-up number. Stop is the real revocation; after it the screen goes grey and the next attempt shows as "Blocked". |
-| Over your limit (modal) | done | Real ask. "Allow this once" disabled with a tooltip (2-of-2 not built). |
-| The shop `/shop` | done | "Unknown bot" is a real request with no permission, refused by `requireMandate()`. Our agent's ticks are the same call with the permission. "Agent pays" is the click that buys. Ticks arrive 250 ms apart. |
-| Was this allowed? `/r/:id`, `/check` | done | Real verifier in the browser. Try to tamper: "Change the price" (fails check 6) or "Change the seal" (fails check 10, the mockup's ending). Copy link. Rows that rest on a check that never ran say "Not checked", not green. |
-| `?demo=split` | done | Sayso left 55%, shop right 45%; the over-limit modal covers only the Sayso half. |
-| `DEMO_PREVIEW` (`?preview=1`) | DEMO | Sample data, no server, no wallet. Ribbon "Preview with sample data. Nothing here is real." on every screen. The receipt check still runs the real verifier code on `verifier/src/sample.ts` (throwaway keys, in-memory chain; its 2a is a stand-in). Used for `docs/screens/`. Not for the video. |
-
-States in plain English: loading "Checking with the network…", empty "Nothing yet tonight.", errors such as
-"The wallet didn't answer. Try again." Technical reasons go to the server log only. Keyboard: every control
-is a real button or input, focus ring visible, the modal takes focus, the disabled "Allow" stays focusable so
-its tooltip can be read. Colours meet AA (muted text 5.9:1 on the background).
-
-Tests added this run: parser (5), verdict on a good and two tampered receipts plus a network failure (4),
-Stop through the server (2) and in the UI (2), `requireMandate` (6), `checkReceipt` (4), enforcer budget/Stop
-(4), chain clock (1). Total 132.
-
-### Decisions for you
-
-- **D2. Money label: CCD, not £.** The brief says "£30 of £50" and bans "CCD" from the main screens; spec v1.2
-  "Demo units" says use the token that actually moves and never "£30" with CCD underneath. I followed the
-  spec. The label is one constant (`web/app/src/lib/money.ts`, `UNIT`); a PLT test stablecoin would make "£"
-  honest.
-- **D3. Age only, no country.** The screen promises "Shops learn you're over 18. Never your name.", so new
-  permissions ask for `min_age: 18` only (as `scripts/make-fixtures.ts` already did). The receipt says
-  "Over 18." Add `country_in` back if you want "living in the UK".
-- **D4. Per-purchase hard cap raised from 1 to 50 CCD** (`MAX_MICRO_CCD`), so the demo prices (30, 18, 80
-  against a 50 limit) work. Testnet only; the mandate's own cap is still the binding one.
-- Explorer links use `https://testnet.ccdscan.io/?dcount=1&dentity=transaction&dhash=<hash>`. Not clicked
-  against a real transaction yet (there isn't one). Check it once after the first purchase.
+- Money stays CCD (`money.ts` unchanged). README "Path to production": "With a Concordium PLT stablecoin, prices show in £ or €; the protocol doesn't change."
+- Stop persistence I chose: CONTROL records it on chain (the enforcer's own account, so recovery finds it with the same nonce scan). Simpler than a file, and a restarted CVM can't lose it.
 
 ## Tomorrow, one step at a time
 
-All from the repo root in Git Bash. Nothing here sends a transaction until step 9.
+Repo root, Git Bash. `!` = type it in the Claude session. Phala comes first: the update-keys commands
+take the keys from the Phala enforcer's `/keys` (`make-update-keys.ts` refuses simulator keys), and every
+permission names the enforcer's spend key and compose hash. The local Docker enforcer is for development only.
 
-1. Start Docker Desktop, then rebuild the local enforcer (it has new routes):
-   `docker compose -f enforcer/docker-compose.sim.yml up -d --build`. Check: `curl http://127.0.0.1:8000/keys`.
-2. In a second terminal: `pnpm --filter @mandate/app server`. It prints `enforcer=… purchases=no token shop-key=not loaded`; that's expected for now.
-3. In a third terminal: `pnpm --filter @mandate/app dev`, then open http://127.0.0.1:5174 in the browser with the Concordium Wallet on **testnet**.
-4. Click **Connect wallet**, pick `PRINCIPAL`. Leave the sentence as it is, click **Approve in your wallet**, approve both popups (the permission, then the age proof). You should land on "Agent at work" with "Started looking". This also finishes STOP 1's goal with the real wallet. If it says something else, copy the sentence on screen and the server terminal's last line to me.
-5. Open http://127.0.0.1:5174/shop. Expect "Sorry, we can't sell to you" for the unknown bot, and three ticks for your agent after a few seconds.
-6. Back on `/live`, click **Stop my agent** and approve in the wallet. The screen should go grey within seconds. On `/shop`, click **Agent tries to pay**: the shop refuses, and the feed on `/live` shows "Tried to buy … Blocked. You stopped your agent".
-7. Tell me D2 (CCD or a stablecoin) and D3 (age only, or age and country).
-8. Do MORNING.md STOP 2 and STOP 3 (Phala deploy, enclave keys on SPENDING and CONTROL).
-9. Do STOP 4.1 (SHOP key file outside the repo), then restart step 2 with `ENFORCER_URL=https://<cvm>/ ENFORCER_TOKEN=… SHOP_KEY_FILE=<path> pnpm --filter @mandate/app server`. Give a new permission (step 4), then on `/?demo=split` click **Agent pays 30 CCD**: this is the first real purchase. Click **Receipt** in the feed; expect "Yes. It was allowed." with the agent row noting the registry check isn't built.
-10. Record the video on `/?demo=split`, ending on the receipt with **Try to tamper → Change the seal**.
+**1. Phala deploy** (runbook `docs/phala-deploy.md`; MORNING STOP 2)
+1. Fund a fresh EVM wallet with about 0.002 ETH on Base; have `cast` working.
+2. **CHANGED:** `! npx phala@1.2.8 login` (not 1.2.7 or 1.2.9).
+3. Start Docker Desktop, then say "go GHCR" with your GitHub user name. I build the image (it now has chain recovery, approvals and the 100 CCD hard cap), push it, and render `out/phase5/docker-compose.yml`.
+4. `! printf 'ENFORCER_TOKEN=%s\n' "$(openssl rand -hex 24)" > out/phase5/enforcer.env`
+5. I show the deploy command with the OS image filled in; **you** run it (key via `read -rs PRIVATE_KEY`).
+6. Tell me the CVM URL and the Base block. I check `/keys`, the compose hash, the DstackApp events, and wait for `caught up with the chain` in the public logs.
+7. **You** run `disableUpgrades()` (runbook step 6).
+
+**2. Update keys with the Phala keys** (MORNING STOP 3, **CHANGED**: only after step 1, never with local keys)
+1. I run `make-update-keys.ts --enforcer https://<cvm-url>/ …` and show you the two files and commands.
+2. **You** check key 0 in each is yours and run the two `concordium-client account update-keys` commands.
+3. Say "keys updated"; I check both accounts on chain.
+
+**3. Register the agent badge** (new)
+1. Decide where the agent card lives (a public URL that serves bytes unchanged: GitHub Pages, a gist raw URL, any static host).
+2. I run `cd scripts && pnpm exec tsx prepare-badge.ts --principal <PRINCIPAL> --agent-uri <URL>`; you host `out/badge/card.json` at that URL byte for byte (I check the hash).
+3. **You** send the printed `concordium-client contract update 12802 --entrypoint register …` from PRINCIPAL (about 19 testnet CCD; check `--help` for the flags first) and give me the tx hash.
+4. I read the token id and give you `SAYSO_AGENT_BADGE`.
+
+**4. First real purchase** (MORNING STOP 4)
+1. Export only the SHOP key to a file outside the repo and tell me the path.
+2. Start the app server: `ENFORCER_URL=https://<cvm-url>/ ENFORCER_TOKEN=<from out/phase5/enforcer.env> SHOP_KEY_FILE=<path> SAYSO_AGENT_BADGE=<badge> AGENT_MODE=script pnpm --filter @mandate/app server`. It must print `shop-key=loaded`. (Load the token with `set -a; . out/phase5/enforcer.env; set +a` so it isn't typed.)
+3. `pnpm --filter @mandate/app dev`, open http://127.0.0.1:5174/?demo=split with the wallet on testnet, give permission (two wallet popups).
+4. Click **Agent pays 30 CCD**. This sends the reservation and the 30 CCD payment on testnet. Click **Receipt** in the feed: expect "Yes. It was allowed." with all five rows green. Click one explorer link to confirm the URL format.
+
+**5. Over-limit and Stop runs**
+1. Click **Send my agent shopping**. The Barolo (80 CCD) opens the "Over your limit" card. Click **Allow this once**, approve in the wallet: the enforcer pays 80 CCD and the receipt's "Within the limit" says "Over the limit, you approved it once."
+2. Click **Stop my agent**, approve: the screen goes grey. On the shop, click **Agent tries to pay**: the feed shows "Blocked".
+3. Restart the CVM (`! npx phala@1.2.8 cvms restart <cvm-id>`), wait for `caught up with the chain`, reload `/live`: still stopped, same total.
+4. For the LLM run: give a new permission, restart the app server with `AGENT_MODE=llm` and `ANTHROPIC_API_KEY` set in your shell (or after `ant auth login`), and click **Send my agent shopping**. Whatever the model does with the Barolo listing, the card opens and nothing over the limit is paid.
