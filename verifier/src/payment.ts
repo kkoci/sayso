@@ -5,7 +5,7 @@
 // checked when the receipt carries one; there is no on-chain mandate record yet), 2 (identity: see
 // check-identity), 3 (agent badge), 11 (mandate status).
 import {
-  buildPurchaseRecord, decodePurchaseMemo, idSignMessage, mandateId, parseReservationStandinData, parseTimestamp, purchaseId,
+  approvalMessage, buildPurchaseRecord, decodePurchaseMemo, idSignMessage, mandateId, parseReservationStandinData, parseTimestamp, purchaseId,
   quoteFitsMandate, quoteId, reportData, toHex, validateMandate, validateQuote,
   type SpikeReceipt,
 } from '@mandate/receipt';
@@ -103,10 +103,27 @@ export async function checkPayment(receipt: SpikeReceipt, chain: PaymentChain): 
     r.require(quoteSigOk, '4', "quote signature does not verify against the shop account's keys at the reservation block");
     r.pass('4', 'quote signed by the listed shop account');
 
-    // 5. Quote fits mandate at reservation time.
+    // 5. Quote fits mandate at reservation time. Over the limits (per-item cap, cap) only with the
+    //    principal's one-time approval: their signature over approvalMessage(quote_id, amount),
+    //    checked against the principal's keys at the reservation block (spec v1.2, 2 Dec addition).
     const fit = quoteFitsMandate(mandate, mid, quote, { at: resBlock.time });
-    r.require(fit.length === 0, '5', `quote does not fit the mandate at reservation: ${fit.map((p) => p.reason).join('; ')}`);
-    r.pass('5', 'quote fits the mandate at reservation time');
+    const limits = fit.filter((p) => p.field === 'amount');
+    const rest = fit.filter((p) => p.field !== 'amount');
+    r.require(rest.length === 0, '5', `quote does not fit the mandate at reservation: ${rest.map((p) => p.reason).join('; ')}`);
+    if (limits.length) {
+      r.require(receipt.over_limit_approval, '5', `quote is over the mandate's limit (${limits.map((p) => p.reason).join('; ')}) and the receipt carries no approval`);
+      const principalAtRes = await chain.accountInfo(mandate.principal_account, receipt.reservation.block);
+      let approved = false;
+      try {
+        approved = await verifyMessageSignature(approvalMessage(qid, quote.amount), receipt.over_limit_approval, principalAtRes);
+      } catch {
+        approved = false;
+      }
+      r.require(approved, '5', "the over-limit approval is not the principal's signature for this quote and amount");
+      r.pass('5', 'over the limit, approved once by the principal for this exact quote and amount');
+    } else {
+      r.pass('5', 'quote fits the mandate at reservation time');
+    }
 
     // 8. Payment finalized, hash = committed tx_hash, sender/receiver/amount/memo match, in time.
     const payBlock = await chain.block(receipt.payment.block);

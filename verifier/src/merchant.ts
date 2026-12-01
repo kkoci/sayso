@@ -52,7 +52,12 @@ export type GateResult =
   | { ok: true; mandateId: string; lines: GateLine[]; identity: Verdict }
   | { ok: false; reason: string; code: 'no_permission' | 'bad_permission' | 'not_adult' | 'not_allowed' | 'stopped'; lines: GateLine[]; identity?: Verdict };
 
-export async function requireMandate(creds: Partial<AgentCredentials> | null | undefined, offer: Offer, d: MerchantDeps): Promise<GateResult> {
+/**
+ * `limits: false` is for quoting: the shop still requires a verified adult's agent, a listed shop,
+ * an allowed category, the window and no Stop, but leaves the spending limits to the enforcer
+ * (which is also where a principal's one-time over-limit approval is checked).
+ */
+export async function requireMandate(creds: Partial<AgentCredentials> | null | undefined, offer: Offer, d: MerchantDeps, opts: { limits?: boolean } = {}): Promise<GateResult> {
   if (!creds || !creds.mandate || !creds.identityProof || !creds.mandateSignature) {
     return { ok: false, code: 'no_permission', reason: 'no permission presented: identity is not authority', lines: [] };
   }
@@ -84,9 +89,10 @@ export async function requireMandate(creds: Partial<AgentCredentials> | null | u
     v: 1, mandate_id: mid, merchant: d.shopAccount, pay_to: d.shopAccount, item: offer.item, category: offer.category,
     token: m.token, amount: offer.amount, issued_at: nowIso, expiry: m.expiry, quote_nonce: '00'.repeat(16),
   };
-  const problems = parseTimestamp(m.expiry) > now
+  const problems = (parseTimestamp(m.expiry) > now
     ? quoteFitsMandate(m, mid, probe, { at: now, spentAndReserved: status.spent + status.reserved })
-    : [{ field: 'time', reason: 'mandate expired' }];
+    : [{ field: 'time', reason: 'mandate expired' }]
+  ).filter((p) => opts.limits !== false || p.field !== 'amount');
   if (problems.length) {
     const reason = problems.map((p) => p.reason).join('; ');
     lines.push({ key: 'allowed', ok: false, detail: reason });

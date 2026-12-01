@@ -11,7 +11,7 @@ import {
   buildBasicAccountSigner, signMessage, verifyMessageSignature, type AccountInfo, type AccountSigner,
 } from '@concordium/web-sdk';
 import {
-  buildPurchaseRecord, encodePurchaseMemo, formatTimestamp, hexToBytes, idSignMessage, mandateId, purchaseId, quoteId,
+  approvalMessage, buildPurchaseRecord, encodePurchaseMemo, formatTimestamp, hexToBytes, idSignMessage, mandateId, purchaseId, quoteId,
   reportData, requiredStatements, reservationStandinData, toHex, type Mandate, type Quote, type SpikeReceipt,
 } from '@mandate/receipt';
 import type { ChainPayload, ChainTx } from './blockitems.js';
@@ -64,8 +64,12 @@ export interface SampleWorld {
 
 /**
  * A 30 CCD Rioja purchase under a 50 CCD wine permission, paid at 21:18 UTC on 8 Dec 2026.
+ * `{ overLimit: true }`: an 80 CCD Barolo instead, with the principal's "Allow this once" approval
+ * (`approve: false` leaves the approval out).
  */
-export async function sampleWorld(): Promise<SampleWorld> {
+export async function sampleWorld(opts: { overLimit?: boolean; approve?: boolean } = {}): Promise<SampleWorld> {
+  const amount = opts.overLimit ? 80_000_000n : 30_000_000n;
+  const item = opts.overLimit ? 'Barolo Riserva 2016, 75cl' : 'Rioja Reserva 2019, 75cl';
   const day = Date.parse('2026-12-08T00:00:00Z') / 1000;
   const yes = day + 21 * 3600 + 8 * 60;
   const T0 = day + 21 * 3600 + 18 * 60;
@@ -90,8 +94,8 @@ export async function sampleWorld(): Promise<SampleWorld> {
   };
   const mid = mandateId(mandate);
   const quote: Quote = {
-    v: 1, mandate_id: mid, merchant: SAMPLE_ACCOUNTS.shop, pay_to: SAMPLE_ACCOUNTS.shop, item: 'Rioja Reserva 2019, 75cl', category: 'wine',
-    token: { kind: 'CCD', id: 'CCD', decimals: 6 }, amount: '30000000', issued_at: iso(T0 - 50), expiry: iso(T0 + 250), quote_nonce: 'aa'.repeat(16),
+    v: 1, mandate_id: mid, merchant: SAMPLE_ACCOUNTS.shop, pay_to: SAMPLE_ACCOUNTS.shop, item, category: 'wine',
+    token: { kind: 'CCD', id: 'CCD', decimals: 6 }, amount: amount.toString(), issued_at: iso(T0 - 50), expiry: iso(T0 + 250), quote_nonce: 'aa'.repeat(16),
   };
   const qid = quoteId(quote);
   const record = buildPurchaseRecord(mandate, mid, quote, qid);
@@ -99,8 +103,8 @@ export async function sampleWorld(): Promise<SampleWorld> {
   const memo = encodePurchaseMemo(pid);
   const expiry = T0 + 50; // <= reservation block time + exec_window_s
   const pay = await toChainTx(
-    Transaction.transfer({ amount: CcdAmount.fromMicroCcd(30_000_000n), toAddress: AccountAddress.fromBase58(SAMPLE_ACCOUNTS.shop) }, new DataBlob(new Uint8Array(memo).buffer)).addMetadata(meta(SAMPLE_ACCOUNTS.spending, 5n, expiry)).build(),
-    signerAt(SEEDS.spend, 1), { kind: 'transferWithMemo', to: SAMPLE_ACCOUNTS.shop, microCcd: 30_000_000n, memo },
+    Transaction.transfer({ amount: CcdAmount.fromMicroCcd(amount), toAddress: AccountAddress.fromBase58(SAMPLE_ACCOUNTS.shop) }, new DataBlob(new Uint8Array(memo).buffer)).addMetadata(meta(SAMPLE_ACCOUNTS.spending, 5n, expiry)).build(),
+    signerAt(SEEDS.spend, 1), { kind: 'transferWithMemo', to: SAMPLE_ACCOUNTS.shop, microCcd: amount, memo },
   );
   const data = reservationStandinData(pid, pay.hashFromNode);
   const res = await toChainTx(
@@ -161,6 +165,9 @@ export async function sampleWorld(): Promise<SampleWorld> {
     agent_card: '',
     attestation: { quote: attestation, event_log: '', collateral: '', report_data: toHex(rd), spend_key: mandate.enforcer.spend_key },
     attestation_checked_at: iso(T0 + 2),
+    ...(opts.overLimit && opts.approve !== false
+      ? { over_limit_approval: await signMessage(AccountAddress.fromBase58(SAMPLE_ACCOUNTS.principal), approvalMessage(qid, quote.amount), buildBasicAccountSigner(SEEDS.principal)) }
+      : {}),
   };
   return { receipt, payment, identity };
 }

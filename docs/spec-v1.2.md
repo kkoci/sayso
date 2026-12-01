@@ -184,7 +184,8 @@ Putting a public key in the report data is not enough on its own: the report dat
   "payment": { "tx": "<hash>", "block": "<hash>", "index": 0 },
   "agent_card": "<bytes of the card at reservation, base64>",
   "attestation": { "quote": "...", "event_log": "...", "collateral": "<cert chain and references>" },
-  "attestation_checked_at": "..."
+  "attestation_checked_at": "...",
+  "over_limit_approval": "<optional: principal's signature, see 'Allow this once'>"
 }
 ```
 
@@ -198,7 +199,7 @@ Block hash plus position inside the block are recorded, because a reserve and a 
 | 2 | Identity proof verifies, challenge = `mandate_id`, its credential belongs to `principal_account` on-chain, shows exactly `required_proof` | Someone else's proof, or the wrong fact |
 | 3 | Agent badge, as of reservation: active, owned by principal, bundled card matches the on-chain hash | Unregistered or borrowed agent |
 | 4 | Shop account is listed in the mandate. Quote signature verifies against that account's on-chain keys. `pay_to` = shop account. Quote names this mandate | Fake shop, quote from another purchase |
-| 5 | Quote fits mandate: shop, category, token, caps, `issued_at` and reservation inside mandate window and before quote expiry | Out-of-policy purchase |
+| 5 | Quote fits mandate: shop, category, token, caps, `issued_at` and reservation inside mandate window and before quote expiry. Over a cap only with a valid `over_limit_approval` (see "Allow this once") | Out-of-policy purchase |
 | 6 | `purchase_id` recomputes from mandate + quote | Substituted quote |
 | 7 | Reservation exists for this `purchase_id` with amount = quote amount, same `pay_to`, and at that exact position the mandate was not revoked | Purchase after revoke, wrong amount |
 | 8 | Payment is finalized. Hash = committed `tx_hash`. Sender, receiver, token, amount, memo all match. Included before `tx_expiry` | Unrelated, duplicate or late payment |
@@ -214,6 +215,36 @@ The verifier never trusts a `SETTLED` flag in the contract. It looks at the chai
 - `MANDATE_NOW`: `ACTIVE`, `REVOKED` or `EXPIRED`
 
 The shop's checkout acts on the first answer: ship or refuse. A green screen that changes nothing is not the product.
+
+## Allow this once (over-limit approval, added 2 Dec)
+
+When a quote is over the mandate's `per_item_cap` or `cap`, the principal can allow that one purchase.
+
+- The principal signs, with `signMessage` in their wallet, the UTF-8 text
+  `Sayso: allow once, quote <quote_id>, amount <amount>` (`approvalMessage` in `@mandate/receipt`). Plain text, so
+  the wallet shows the person what they approve. It names the exact quote (which commits to mandate, shop,
+  item and amount) and repeats the amount.
+- The enforcer signs the payment only if that signature verifies under the principal account's on-chain keys.
+  Two parties are needed: the principal's approval and the enforcer's key. Neither can do it alone.
+- Once: the purchase has one `purchase_id`, and a `purchase_id` is paid once. A replayed approval is refused.
+- Stop wins: after a revoke, no approval buys anything.
+- Only the caps can be waived. Shop, category, token and time window can't. The enforcer's own hard cap per
+  purchase still applies.
+- The receipt carries the signature as `over_limit_approval`. Check 5 then passes an over-cap quote only if
+  that signature verifies under the principal's keys at the reservation block.
+
+## Until the contract exists: the enforcer holds budget and Stop (added 2 Dec)
+
+Run-time stand-ins for `reserve`/`revoke`, rebuilt from the chain so a restart can't reset them:
+
+- Spending: every finalized transfer out of `spending_account` whose memo decodes as a purchase memo. The
+  enforcer finds every transaction the account sent by bisecting its nonce over finalized blocks, and refuses
+  purchases, Stop and status until it has caught up. A memo names only the `purchase_id`, so after a restart a
+  payment counts against every mandate whose window contains its block time (over-counts, never under).
+- Stop: besides memory, the control account records it on chain as `RegisterData` of
+  `"SAYSO-STOP" 0x00 || mandate_id (32) || n (1) || n × (credential index, key index, signature (64))`, the
+  principal's signature over `Sayso: stop permission <mandate_id>`. Read back at start.
+- Status: `POST /mandates/status {mandate}` (the window is needed to count recovered payments).
 
 ## Revocation: the one rule
 
@@ -298,4 +329,4 @@ The docs already answer several on paper. Each still needs one real test.
 
 ## Not in v1.2
 
-Refunds, partial shipments, several items per quote, several enforcers, other chains, AP2 mapping, verified business credentials for shops, parallel payments from one spending account, over-cap approval by the human (stretch).
+Refunds, partial shipments, several items per quote, several enforcers, other chains, AP2 mapping, verified business credentials for shops, parallel payments from one spending account.

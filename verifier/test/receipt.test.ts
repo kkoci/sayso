@@ -30,6 +30,23 @@ describe('checkReceipt (identity + payment) on the sample receipt', () => {
     expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '10' });
   });
 
+  it('over the limit with the principal one-time approval passes check 5', async () => {
+    const w = await sampleWorld({ overLimit: true });
+    const v = await checkReceipt(w.receipt, w);
+    expect(v.result, JSON.stringify(v.payment.checks)).toBe('AUTHORISED');
+    expect(v.payment.checks.find((c) => c.check === '5')!.detail).toMatch(/approved once/);
+  });
+
+  it('over the limit without an approval, or with the approval edited, fails check 5', async () => {
+    const none = await sampleWorld({ overLimit: true, approve: false });
+    expect(await checkReceipt(none.receipt, none)).toMatchObject({ result: 'NOT_AUTHORISED', check: '5' });
+    const w = await sampleWorld({ overLimit: true });
+    const r = clone(w.receipt);
+    const sig = r.over_limit_approval!['0']!;
+    sig['0'] = (sig['0']![0] === 'a' ? 'b' : 'a') + sig['0']!.slice(1);
+    expect(await checkReceipt(r, w)).toMatchObject({ result: 'NOT_AUTHORISED', check: '5' });
+  });
+
   it('a receipt with no identity proof fails check 2', async () => {
     const w = await sampleWorld();
     const r = clone(w.receipt);
