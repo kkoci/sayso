@@ -94,11 +94,12 @@ Pick a dstack image **0.6.3 or newer** (the v1 guest API needs it). Note its nam
 
 ## 4. Deploy (you run this)
 
-The private key goes in through a silent prompt into this shell's environment only. The CLI reads
-`PRIVATE_KEY` when `--private-key` is omitted, so the key is never on a command line.
+The private key comes from `~/sayso-base.key` (made by `scripts/new-base-wallet.ts`, outside the
+repo, never printed) into this shell's environment only. The CLI reads `PRIVATE_KEY` when
+`--private-key` is omitted, so the key is never on a command line.
 
 ```sh
-read -rs PRIVATE_KEY && export PRIVATE_KEY      # paste the fresh wallet's key, Enter (nothing shows)
+export PRIVATE_KEY=$(cat ~/sayso-base.key)
 npx phala@1.2.8 deploy --kms base \
   -n mandate-enforcer \
   -c out/phase5/docker-compose.yml \
