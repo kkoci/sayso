@@ -42,14 +42,25 @@ describe('verdict', () => {
     expect(o.rows.find((r) => r.key === 'sealed')!.text).toBe("The hardware proof isn't signed by genuine Intel hardware.");
   });
 
-  it('one changed character in the price: "Within the limit" goes red; later checks say they did not run', async () => {
+  it('one changed character in the price: exactly one red row ("Within the limit"), four green', async () => {
     const w = await sampleWorld();
     const t = tamperPrice(w.receipt);
     expect(t.quote.amount).toBe('31000000');
     const o = await verify(t, w, true);
     expect(o.kind).toBe('changed');
-    expect(states(o)).toEqual({ adult: 'pass', agent: 'skip', shop: 'skip', limit: 'fail', sealed: 'skip' });
+    expect(o.sub).toMatch(/^One check failed/);
+    expect(states(o)).toEqual({ adult: 'pass', agent: 'pass', shop: 'pass', limit: 'fail', sealed: 'pass' });
     expect(o.rows.find((r) => r.key === 'limit')!.text).toMatch(/price on this receipt was changed/);
+  });
+
+  it('a check whose input is missing says why, and never passes', async () => {
+    const w = await sampleWorld();
+    const gone = { ...w.payment, txAt: async (b: string, i: number) => (b === w.receipt.payment.block ? null : w.payment.txAt(b, i)) };
+    const o = await verify(w.receipt, { payment: gone, identity: w.identity }, true);
+    // The payment itself is missing: "Paid by sealed code" fails (8); nothing else is faked green.
+    expect(states(o).sealed).toBe('fail');
+    const all = [...o.verdict!.payment.checks];
+    expect(all.find((c) => c.check === '9')).toMatchObject({ ok: false, skipped: true, detail: /isn't on the network/ });
   });
 
   it('over the limit with a one-time approval: "Within the limit" says you approved it once', async () => {

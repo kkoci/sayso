@@ -204,8 +204,8 @@ export interface SealInput {
   expectedReportData: string;
   spendKey: string;
   allowedCode: string[];
-  /** The payment's block time (unix seconds): when the code had to be allowed. */
-  paymentTime: number;
+  /** The payment's block time (unix seconds): when the code had to be allowed. Null if unknown. */
+  paymentTime: number | null;
 }
 
 /**
@@ -289,11 +289,16 @@ export async function checkSeal(i: SealInput, seal: SealChain): Promise<CheckRes
   }
   const composeHash = done.composeHash;
   const appId = done.appId;
+  const at = i.paymentTime;
+  if (at === null) {
+    skip('10d', "the payment's block isn't on the network, so its time is unknown");
+    return out;
+  }
   await step(async (r: CheckRunner) => {
     r.require(appId, '10d', 'the code record names no app');
     let onBase: Awaited<ReturnType<SealChain['composeAllowedAt']>>;
     try {
-      onBase = await seal.composeAllowedAt(appId, composeHash, i.paymentTime);
+      onBase = await seal.composeAllowedAt(appId, composeHash, at);
     } catch (e) {
       out.push({ check: '10d', ok: false, skipped: true, detail: `couldn't read the app's allow-list on Base: ${(e as Error).message}` });
       return;

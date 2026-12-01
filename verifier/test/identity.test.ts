@@ -76,10 +76,10 @@ describe('check-identity', () => {
   const asA = (statement: unknown[], id = `did:ccd:testnet:cred:${CRED_A}`) => fakeChain({ credentialStatements: [{ id, statement }] });
   const [age, country] = requiredStatements(mandate);
 
-  it('2a: a proof that fails cryptographic verification never reaches the other checks', async () => {
+  it("2a: a proof that fails cryptographic verification is never read: 2b-2d say they couldn't check", async () => {
     const v = await checkIdentity(mandate, '{"not":"a presentation"}', fakeChain({ throws: 'proof verification failed' }));
     expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '2a' });
-    expect(v.checks.map((c) => c.check)).toEqual(['2a']);
+    expect(v.checks.map((c) => [c.check, c.ok, c.skipped ?? false])).toEqual([['2a', false, false], ['2b', false, true], ['2c', false, true], ['2d', false, true]]);
   });
 
   it('2b: challenge must be exactly mandate_id (case and length included)', async () => {

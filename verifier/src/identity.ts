@@ -1,7 +1,7 @@
 // Spec check 2: identity proof verifies, challenge = mandate_id, its credential belongs to
 // principal_account on-chain, and it shows exactly required_proof.
 import { idSignMessage, mandateId, requiredStatements, validateMandate, type AccountSignatureMap, type Mandate } from '@mandate/receipt';
-import { CheckRunner, type Verdict } from './verdict.js';
+import { CheckFailed, CheckRunner, verdictOf, type CheckResult, type Verdict } from './verdict.js';
 import { networkName } from './network.js';
 
 /** What the cryptographic verification returns: the request the presentation is valid for. */
@@ -38,18 +38,34 @@ function normaliseStatement(s: unknown): string {
  * same block. Without it, check 1 covers only the mandate's form.
  */
 export async function checkIdentity(mandate: Mandate, presentationJson: string, chain: IdentityChain, mandateSignature?: AccountSignatureMap): Promise<Verdict> {
-  return new CheckRunner().run(async (r: CheckRunner) => {
+  try {
+    validateMandate(mandate);
+  } catch (e) {
+    return verdictOf([{ check: '1', ok: false, detail: `mandate is malformed: ${(e as Error).message}` }]);
+  }
+  const mid = mandateId(mandate);
+  const network = networkName(mandate.network);
+  const out: CheckResult[] = [];
+  let block: string;
+  try {
+    block = await chain.block();
+  } catch (e) {
+    return verdictOf([{ check: '2a', ok: false, skipped: true, error: true, detail: (e as Error).message }]);
+  }
+  const run = async (fn: (r: CheckRunner) => Promise<void>) => {
+    const r = new CheckRunner();
     try {
-      validateMandate(mandate);
+      await fn(r);
     } catch (e) {
-      r.fail('1', `mandate is malformed: ${(e as Error).message}`);
+      if (!(e instanceof CheckFailed)) r.checks.push({ check: '2a', ok: false, skipped: true, error: true, detail: (e as Error).message });
     }
-    const mid = mandateId(mandate);
-    const network = networkName(mandate.network);
-    const block = await chain.block();
+    out.push(...r.checks);
+  };
 
-    // 1 (partial, no on-chain mandate record in run 1). Principal's signature over mandate_id.
-    if (mandateSignature !== undefined) {
+  // 1 (partial, no on-chain mandate record in run 1). Principal's signature over mandate_id.
+  //   Runs on its own: it doesn't depend on the proof.
+  if (mandateSignature !== undefined) {
+    await run(async (r: CheckRunner) => {
       let ok = false;
       try {
         ok = await chain.verifyAccountMessage(mandate.principal_account, idSignMessage(mid), mandateSignature, block);
@@ -58,14 +74,18 @@ export async function checkIdentity(mandate: Mandate, presentationJson: string, 
       }
       r.require(ok, '1', "mandate signature does not verify against the principal account's keys");
       r.pass('1', 'mandate signed by the principal account');
-    }
+    });
+  }
 
-    // 2a. The proof verifies cryptographically.
+  // 2a-2d. 2b, 2c and 2d read what the proof says, so they need 2a (the proof verifies) first.
+  await run(async (r: CheckRunner) => {
     let verified: VerifiedRequest;
     try {
       verified = await chain.verifyPresentation(presentationJson, network, block);
     } catch (e) {
-      r.fail('2a', `identity proof does not verify: ${(e as Error).message}`);
+      r.checks.push({ check: '2a', ok: false, detail: `identity proof does not verify: ${(e as Error).message}` });
+      for (const c of ['2b', '2c', '2d']) r.checks.push({ check: c, ok: false, skipped: true, detail: "the age proof didn't verify, so what it says can't be read" });
+      return;
     }
     r.pass('2a', `presentation verifies at block ${block}`);
 
@@ -93,4 +113,5 @@ export async function checkIdentity(mandate: Mandate, presentationJson: string, 
     r.pass('2d', 'proven statement equals required_proof');
     r.checks[r.checks.length - 1]!.proven = cs.statement;
   });
+  return verdictOf(out);
 }

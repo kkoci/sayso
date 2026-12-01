@@ -4,7 +4,7 @@
 import type { AccountSignatureMap, SpikeReceipt } from '@mandate/receipt';
 import { checkIdentity, type IdentityChain } from './identity.js';
 import { checkPayment, type PaymentChain } from './payment.js';
-import type { Verdict } from './verdict.js';
+import { verdictOf, type Verdict } from './verdict.js';
 
 export interface ReceiptVerdict {
   result: 'AUTHORISED' | 'NOT_AUTHORISED';
@@ -25,8 +25,9 @@ export async function checkReceipt(receipt: SpikeReceipt, chains: { payment: Pay
     identity = await checkIdentity(receipt.mandate, proof, chains.identity, sig);
   }
   const payment = await checkPayment(receipt, chains.payment);
-  const failed = identity.result === 'NOT_AUTHORISED' ? identity : payment.result === 'NOT_AUTHORISED' ? payment : null;
-  return failed && failed.result === 'NOT_AUTHORISED'
-    ? { result: 'NOT_AUTHORISED', check: failed.check, reason: failed.reason, identity, payment }
+  // Both run in full; the reported check is the first real failure in either (spec numbering).
+  const all = verdictOf([...identity.checks, ...payment.checks]);
+  return all.result === 'NOT_AUTHORISED'
+    ? { result: 'NOT_AUTHORISED', check: all.check, reason: all.reason, identity, payment }
     : { result: 'AUTHORISED', identity, payment };
 }

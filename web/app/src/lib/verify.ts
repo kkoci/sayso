@@ -37,7 +37,7 @@ export interface Outcome {
 /** Which spec checks each row rests on. Check 1 is run in both the identity and payment passes. */
 export const RESTS_ON: Record<GroupKey, string[]> = {
   adult: ['1', '2a', '2b', '2c', '2d'],
-  agent: ['6', '3'],
+  agent: ['3'],
   shop: ['4'],
   limit: ['6', '7', '5'],
   sealed: ['8', '9', '10a', '10b', '10c', '10d'],
@@ -183,11 +183,13 @@ export async function verify(receipt: SpikeReceipt, chains: { payment: PaymentCh
     return errorOutcome();
   }
   const all = [...v.identity.checks, ...v.payment.checks];
-  // A thrown error (network, malformed input) shows up as a check id outside the spec's table.
-  const unknown = all.find((c) => !c.ok && !(c.check in GROUP_OF));
-  const known = all.find((c) => !c.ok && c.check in GROUP_OF);
-  if (unknown && !known) {
-    if (/fetch|network|unavailable|timeout|deadline|grpc|failed to/i.test(unknown.detail)) return errorOutcome();
+  // Checks run independently. A real failure is `!ok && !skipped`; `skipped` means an input was
+  // missing (another check failed, or the network didn't answer).
+  const realFail = (c: CheckResult) => !c.ok && !c.skipped;
+  const netDown = all.find((c) => c.error && /fetch|network|unavailable|timeout|deadline|grpc|failed to|not answer/i.test(c.detail));
+  if (netDown && !all.some(realFail)) return errorOutcome();
+  const unknown = all.find((c) => realFail(c) && !(c.check in GROUP_OF));
+  if (unknown && !all.some((c) => realFail(c) && c.check in GROUP_OF)) {
     return { kind: 'changed', headline: 'No. This receipt was changed.', sub: "It isn't a complete Sayso receipt. Do not trust this purchase.", rows: [], verdict: v };
   }
   let pr: Record<GroupKey, ProofRow[]>;
@@ -197,7 +199,8 @@ export async function verify(receipt: SpikeReceipt, chains: { payment: PaymentCh
     pr = { adult: [], agent: [], shop: [], limit: [], sealed: [] };
   }
   const rows: Row[] = (Object.keys(RESTS_ON) as GroupKey[]).map((key) => {
-    const failed = all.find((c) => !c.ok && GROUP_OF[c.check] === key);
+    const failed = all.find((c) => realFail(c) && GROUP_OF[c.check] === key);
+    const missing = RESTS_ON[key].map((id) => all.find((c) => c.check === id && c.skipped)).find(Boolean);
     const passed = RESTS_ON[key].every((id) => all.filter((c) => c.check === id).length > 0 && all.filter((c) => c.check === id).every((c) => c.ok));
     let text: string;
     try {
@@ -208,7 +211,7 @@ export async function verify(receipt: SpikeReceipt, chains: { payment: PaymentCh
     if (failed) return { key, title: TITLES[key], state: 'fail', text: FAIL_TEXT[failed.check] ?? failed.detail, proof: pr[key] };
     const note = RESTS_ON[key].map((id) => all.find((c) => c.check === id && c.ok && c.note)?.note).find(Boolean);
     if (passed) return { key, title: TITLES[key], state: 'pass', text, ...(note ? { note } : {}), proof: pr[key] };
-    return { key, title: TITLES[key], state: 'skip', text: 'Not checked: an earlier check already failed.', proof: [] };
+    return { key, title: TITLES[key], state: 'skip', text: `Couldn't check: ${plainWhy(missing?.detail)}`, proof: [] };
   });
   if (v.result === 'AUTHORISED') {
     return { kind: 'allowed', headline: 'Yes. It was allowed.', sub: 'All five checks passed. Checked just now, on your own device.', rows, verdict: v };
@@ -222,6 +225,13 @@ export async function verify(receipt: SpikeReceipt, chains: { payment: PaymentCh
     rows,
     verdict: v,
   };
+}
+
+/** The reason a check couldn't run, as one plain sentence. */
+function plainWhy(detail: string | undefined): string {
+  if (!detail) return 'part of the evidence is missing.';
+  const d = detail.replace(/\s*\(.*\)\s*$/, '');
+  return /[.!?]$/.test(d) ? d : `${d}.`;
 }
 
 function errorOutcome(): Outcome {
