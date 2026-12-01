@@ -51,6 +51,11 @@ export interface PurchaseChain {
   broadcaster: Pick<Broadcaster, 'isEnabled' | 'send' | 'waitFinalized'>;
   /** Index of the transaction inside its block. */
   indexInBlock(txHash: string): Promise<number>;
+  /**
+   * "Now" for every expiry and window check: the slot time of the last finalized block, unix
+   * seconds. Never the host clock: a TDX guest's clock is set by the host, which we don't trust.
+   */
+  chainTime(): Promise<number>;
 }
 
 export function grpcPurchaseChain(grpc: ConcordiumGRPCClient = grpcClient()): PurchaseChain {
@@ -61,6 +66,11 @@ export function grpcPurchaseChain(grpc: ConcordiumGRPCClient = grpcClient()): Pu
     },
     nextNonce: (a) => nextNonce(grpc, a),
     broadcaster: new Broadcaster(grpc),
+    chainTime: async () => {
+      const cs = await grpc.getConsensusStatus();
+      const bi = await grpc.getBlockInfo(cs.lastFinalizedBlock);
+      return Math.floor(bi.blockSlotTime.getTime() / 1000);
+    },
     indexInBlock: async (h) => {
       const { TransactionHash } = await import('@concordium/web-sdk');
       const st = await grpc.getBlockItemStatus(TransactionHash.fromHexString(h));
@@ -103,10 +113,9 @@ export async function runPurchase(
   cfg: PurchaseConfig,
   chain: PurchaseChain,
   body: { mandate: Mandate; quote: Quote; quoteSignature: AccountTransactionSignature },
-  opts: { dryRun: boolean; now?: () => number },
+  opts: { dryRun: boolean },
 ): Promise<PurchaseResult> {
-  const t0 = Date.now();
-  const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
+  const t0 = Date.now(); // timings only, never policy
   const { mandate, quote, quoteSignature } = body;
   try {
     validateMandate(mandate);
@@ -127,7 +136,8 @@ export async function runPurchase(
   if (quote.pay_to !== cfg.shop) throw new PurchaseError(422, 'run-1 cap: pay_to must be SHOP');
 
   const mid = mandateId(mandate);
-  const t = now();
+  // Expiry is checked against chain time, not the host clock.
+  const t = await chain.chainTime();
   const problems = quoteFitsMandate(mandate, mid, quote, { at: t });
   if (problems.length) throw new PurchaseError(422, `quote does not fit mandate: ${problems.map((p) => `${p.field}: ${p.reason}`).join('; ')}`);
 

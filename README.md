@@ -56,6 +56,8 @@ pnpm verify check-payment --receipt r.json
 - No route signs caller-supplied bytes. `/attest` needs the bearer token and only attests purchases this enforcer built (spec v1.2: no public attest route).
 - Policy (accounts, caps, broadcast switch) is literal in the deployed compose file, because on
   Phala an encrypted env var's value is not part of the compose hash.
+- Expiry is checked against chain time, not the host clock. The enforcer reads "now" from the slot
+  time of the last finalized Concordium block; the TDX host controls the guest's clock.
 - Run-1 hard caps: at most 1 CCD per purchase, `pay_to` must be the configured SHOP account.
 
 ## Pre-existing vs new code

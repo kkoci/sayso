@@ -80,6 +80,7 @@ async function setup(chainOver: Partial<PurchaseChain> = {}) {
     nextNonce: async () => ({ nonce: 7n, allFinal: true }),
     broadcaster: { isEnabled: false, send: async () => { throw new Error('must not send in tests'); }, waitFinalized: async () => { throw new Error('no'); } },
     indexInBlock: async () => 0,
+    chainTime: async () => Math.floor(Date.now() / 1000),
     ...chainOver,
   };
   const deps = { dstack, keys, info: await dstack.info(), version: await dstack.version(), ledger, token: TOKEN };
@@ -181,6 +182,36 @@ describe('routes', () => {
     });
     expect((await post(big)).status).toBe(422);
     expect((await post(quote)).status).toBe(409);
+  });
+
+  it('expiry is checked against chain time, not the host clock', async () => {
+    process.env.MANDATE_SPENDING = ACCOUNTS.spending;
+    process.env.MANDATE_CONTROL = ACCOUNTS.control;
+    process.env.MANDATE_SHOP = ACCOUNTS.shop;
+    const hostNow = Math.floor(Date.now() / 1000);
+    const post = async (app: Awaited<ReturnType<typeof setup>>['app'], mandate: Mandate, quote: Quote) =>
+      app.request('/spike/purchase?dry_run=1', {
+        method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ mandate, quote, quoteSignature: await signQuote(quote) }),
+      });
+
+    // Host clock says the mandate is live, but the chain is two days later: refused.
+    const late = await setup({ chainTime: async () => hostNow + 2 * 86400 });
+    const f1 = fixtures(late.keys.spend.publicKeyHex);
+    const r1 = await post(late.app, f1.mandate, f1.quote);
+    expect(r1.status).toBe(422);
+    expect(await r1.text()).toMatch(/mandate expired/);
+
+    // Host clock is two days ahead (it would call the mandate expired), the chain is inside the window: accepted.
+    const early = await setup({ chainTime: async () => hostNow });
+    const f2 = fixtures(early.keys.spend.publicKeyHex);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 2 * 86400 * 1000;
+    try {
+      const r2 = await post(early.app, f2.mandate, f2.quote);
+      expect(r2.status, await r2.clone().text()).toBe(200);
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   it('no route response ever contains either seed', async () => {
