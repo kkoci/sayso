@@ -16,7 +16,9 @@ import { browserWallet, previewWallet } from './lib/wallet.js';
 
 const q = new URLSearchParams(window.location.search);
 const preview = q.has('preview');
-const api = preview ? previewApi({ pending: q.has('pending'), empty: q.has('empty') }) : httpApi();
+// ?replay=1 (preview): start empty and play the checkout sequence and the agent's purchase.
+const replay = q.has('replay');
+const api = preview ? previewApi({ pending: q.has('pending'), empty: q.has('empty') || replay, autoBuyAfterMs: replay ? 3600 : undefined }) : httpApi();
 const wallet = preview ? previewWallet() : browserWallet();
 
 createRoot(document.getElementById('root')!).render(

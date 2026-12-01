@@ -4,10 +4,26 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App, AppProvider } from '../src/App.js';
+import { BOT_TO_AGENT_MS } from '../src/screens/Shop.js';
 import { previewApi } from '../src/lib/preview.js';
 import { previewWallet } from '../src/lib/wallet.js';
 
 afterEach(cleanup);
+
+describe('checkout sequence', () => {
+  it('the unknown bot is refused first; about 1.5 s later the agent card arrives and its ticks come one by one', async () => {
+    window.history.pushState(null, '', '/shop');
+    const t0 = Date.now();
+    render(<AppProvider api={previewApi({ empty: true })} wallet={previewWallet()}><App /></AppProvider>);
+    await screen.findByText("Sorry, we can't sell to you.");
+    expect(screen.queryByText('Sayso shopping agent')).toBeNull();
+    await screen.findByText('Sayso shopping agent', {}, { timeout: 4000 });
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(BOT_TO_AGENT_MS - 100);
+    const ticks = () => document.querySelectorAll('.rail-card.agent .ticks li').length;
+    await waitFor(() => expect(ticks()).toBe(1), { timeout: 2000 });
+    await waitFor(() => expect(ticks()).toBe(3), { timeout: 2000 });
+  });
+});
 
 describe('shop checkout status', () => {
   it('follows the real flow: waiting, paying, paid with a receipt link; no human pay button', async () => {

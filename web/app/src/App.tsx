@@ -8,7 +8,7 @@ import { Shop } from './screens/Shop.js';
 import { ReceiptCheck } from './screens/Receipt.js';
 
 // ---------- a tiny router that keeps ?demo and ?preview across navigation ----------
-const KEEP = ['demo', 'preview', 'pending', 'empty'];
+const KEEP = ['demo', 'preview', 'pending', 'empty', 'replay'];
 export function href(path: string): string {
   const cur = new URLSearchParams(window.location.search);
   const keep = new URLSearchParams();

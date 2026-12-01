@@ -19,7 +19,7 @@ export const PAY_MS = 1600;
 const DAY = Date.parse('2026-12-08T00:00:00Z') / 1000;
 const at = (h: number, m: number) => DAY + h * 3600 + m * 60 + new Date(DAY * 1000).getTimezoneOffset() * 60;
 
-export function previewApi(opts: { pending?: boolean; empty?: boolean } = {}): Api {
+export function previewApi(opts: { pending?: boolean; empty?: boolean; autoBuyAfterMs?: number } = {}): Api {
   let n = 0;
   const ev = (time: number, kind: FeedEvent['kind'], title: string, detail: string, receiptId?: string): FeedEvent =>
     ({ id: `p${n++}`, at: time, kind, title, detail, receiptId });
@@ -73,7 +73,7 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean } = {}): A
     };
   };
 
-  return {
+  const api: Api = {
     preview: true,
     async config() {
       return {
@@ -149,4 +149,13 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean } = {}): A
     },
     async reset() {},
   };
+  // ?replay=1: the agent arrives at the shop and pays for the Rioja, as in the real flow.
+  if (opts.autoBuyAfterMs !== undefined) {
+    setTimeout(() => {
+      state.agentActive = true;
+      add('looking', 'Your agent is looking at Cellar & Co', 'It follows a fixed plan (preview).');
+      void api.buy('rioja');
+    }, opts.autoBuyAfterMs);
+  }
+  return api;
 }

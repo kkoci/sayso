@@ -5,6 +5,8 @@ import { money } from '../lib/money.js';
 import type { CheckoutView, LiveState, Product } from '../lib/types.js';
 
 const TICK_MS = 250;
+/** The unknown bot is refused first; the Sayso agent arrives this long after. */
+export const BOT_TO_AGENT_MS = 1500;
 
 /** Reveal `n` items one at a time, TICK_MS apart, restarting when `key` changes. */
 function useStagger(n: number, key: string): number {
@@ -47,6 +49,22 @@ export function Shop() {
   const [views, setViews] = useState<Record<string, CheckoutView>>({});
   const hasAgent = !!live?.permission;
   const status = statusOf(live);
+  // The checkout sequence: the unknown bot first, then the agent card, then its ticks one by one.
+  const [phase, setPhase] = useState<'bot' | 'agent'>('bot');
+  const [run, setRun] = useState(0);
+  useEffect(() => {
+    if (!bot) return;
+    setPhase('bot');
+    const t = setTimeout(() => setPhase('agent'), BOT_TO_AGENT_MS);
+    return () => clearTimeout(t);
+  }, [bot, run]);
+  // ?replay=1: press R to play the sequence again from the start (for retakes).
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has('replay')) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'r' || e.key === 'R') { if (api.preview) window.location.reload(); else setRun((n) => n + 1); } };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [api]);
   const productId = status.kind === 'waiting' ? 'rioja' : status.productId;
 
   useEffect(() => {
@@ -58,11 +76,11 @@ export function Shop() {
   // The shop's own check of the agent for the bottle it is on, asked when the agent arrives
   // (waiting or paying), when it is asked about, or when it is blocked. Kept per bottle, so a paid
   // bottle keeps the answer it had at checkout.
-  const viewKey = `${productId}:${status.kind === 'bought' || status.kind === 'paying' ? 'pay' : status.kind}:${live?.permission?.mandateId}:${live?.budget?.revoked}`;
+  const stage = status.kind === 'asked' || status.kind === 'blocked' ? status.kind : 'pay';
+  const viewKey = `${productId}:${stage}:${live?.permission?.mandateId}:${live?.budget?.revoked}`;
   useEffect(() => {
     if (!hasAgent) return;
     if (views[viewKey]) return;
-    if (status.kind === 'bought' && views[`${productId}:pay:${live?.permission?.mandateId}:${live?.budget?.revoked}`]) return;
     let gone = false;
     api.checkout(productId, 'agent')
       .then((v) => { if (!gone) setViews((m) => ({ ...m, [viewKey]: v })); })
@@ -71,7 +89,7 @@ export function Shop() {
   }, [api, viewKey, hasAgent]);
 
   const agent = views[viewKey] ?? null;
-  const shown = useStagger(agent?.lines.length ?? 0, viewKey);
+  const shown = useStagger(phase === 'agent' ? (agent?.lines.length ?? 0) : 0, `${viewKey}:${phase}:${run}`);
   const allShown = !!agent && shown >= agent.lines.length;
   const product = useMemo(() => products?.find((p) => p.id === productId), [products, productId]);
 
@@ -100,36 +118,38 @@ export function Shop() {
           <div className="rail-card">
             <p className="who">Unknown bot</p>
             {bot ? (
-              <>
+              <div className="settle" key={run}>
                 <h3>Sorry, we can't sell to you.</h3>
                 <p>{bot.refusal}</p>
-              </>
+              </div>
             ) : <p>Checking…</p>}
           </div>
-          <div className="rail-card agent" aria-live="polite">
-            <p className="who">
-              <span>Sayso shopping agent</span>
-              {agent && allShown && (agent.ok || status.kind === 'bought' ? <span className="ok">Verified</span> : <span className="no">Not allowed</span>)}
-            </p>
-            {!hasAgent && <p>No shopping agent yet. Its person gives it permission in Sayso first.</p>}
-            {hasAgent && !agent && <p>Checking with the network…</p>}
-            {agent && (
-              <ul className="ticks">
-                {agent.lines.slice(0, shown).map((l) => (
-                  <li key={l.key}>
-                    {l.key === 'name' ? <EyeOff className="muted" /> : l.ok ? <Check className="tick-ok" /> : <Cross />}
-                    {l.key === 'name' ? <span>Name: <span className="muted">hidden</span></span> : <span>{l.text}</span>}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {agent && allShown && product && (
-              <>
-                <div className="order settle"><span>{product.name}</span><strong>{money(product.price)}</strong></div>
-                <AgentLine status={status} />
-              </>
-            )}
-          </div>
+          {phase === 'agent' && (
+            <div className="rail-card agent settle" aria-live="polite" key={`agent:${run}`}>
+              <p className="who">
+                <span>Sayso shopping agent</span>
+                {agent && allShown && (agent.ok || status.kind === 'bought' ? <span className="ok">Verified</span> : <span className="no">Not allowed</span>)}
+              </p>
+              {!hasAgent && <p>No shopping agent yet. Its person gives it permission in Sayso first.</p>}
+              {hasAgent && !agent && <p>Checking with the network…</p>}
+              {agent && (
+                <ul className="ticks">
+                  {agent.lines.slice(0, shown).map((l) => (
+                    <li key={l.key}>
+                      {l.key === 'name' ? <EyeOff className="muted" /> : l.ok ? <Check className="tick-ok" /> : <Cross />}
+                      {l.key === 'name' ? <span>Name: <span className="muted">hidden</span></span> : <span>{l.text}</span>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {agent && allShown && product && (
+                <>
+                  <div className="order settle"><span>{product.name}</span><strong>{money(product.price)}</strong></div>
+                  <AgentLine status={status} />
+                </>
+              )}
+            </div>
+          )}
         </aside>
       </main>
     </div>
