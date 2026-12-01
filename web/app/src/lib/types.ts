@@ -1,0 +1,81 @@
+// Shapes shared by the app server and the browser.
+import type { AccountSignatureMap, Mandate } from '@mandate/receipt';
+
+export interface Product {
+  id: string;
+  name: string;
+  category: string;
+  /** Smallest token unit (microCCD), decimal string. */
+  price: string;
+}
+
+export interface Permission {
+  mandate: Mandate;
+  mandateId: string;
+  mandateSignature: AccountSignatureMap;
+  identityProof: unknown;
+  /** Unix seconds when the server accepted it (after checking the proof). */
+  approvedAt: number;
+}
+
+export type FeedKind = 'yes' | 'looking' | 'shop' | 'bought' | 'asked' | 'declined' | 'blocked' | 'stopped' | 'problem';
+
+export interface FeedEvent {
+  id: string;
+  /** Unix seconds. */
+  at: number;
+  kind: FeedKind;
+  title: string;
+  detail: string;
+  receiptId?: string;
+}
+
+export interface Escalation {
+  productId: string;
+  item: string;
+  shop: string;
+  price: string;
+  at: number;
+}
+
+/** What the live screen shows. Money comes from the enforcer; null means "couldn't ask it". */
+export interface LiveState {
+  permission: null | {
+    mandateId: string;
+    category: string;
+    cap: string;
+    expiry: string;
+    principal: string;
+    approvedAt: number;
+  };
+  budget: null | { spent: string; reserved: string; revoked: boolean };
+  /** Why the budget is null, in plain English. */
+  budgetProblem?: string;
+  events: FeedEvent[];
+  pending: Escalation | null;
+}
+
+export type GateLineView = { key: 'adult' | 'allowed' | 'name'; ok: boolean; text: string; detail: string };
+
+export interface CheckoutView {
+  who: 'unknown' | 'agent';
+  ok: boolean;
+  /** Plain-English headline for a refusal. */
+  refusal?: string;
+  lines: GateLineView[];
+  product: Product;
+}
+
+export interface AppConfig {
+  shopName: string;
+  shopAccount: string | null;
+  spendingAccount: string | null;
+  controlAccount: string | null;
+  network: string;
+  agent: string;
+  enforcer: null | { spendKey: string; composeHash: string };
+  /** Plain English, when something the app needs is missing. */
+  problems: string[];
+  shopKeyLoaded: boolean;
+  preview: boolean;
+}

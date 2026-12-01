@@ -3,6 +3,7 @@ packages:
   - enforcer
   - verifier
   - web/proof-test
+  - web/app
   - scripts
 allowBuilds:
   esbuild: true
