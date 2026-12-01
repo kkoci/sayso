@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { badgeId, checkBadge, parseBadgeId, type AgentRecord } from '../src/badge.js';
 
@@ -5,9 +6,11 @@ const GENESIS = '4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f79
 // Real testnet badge from SPIKES "Spike 4": token 1253 on <12802,0>.
 const REAL = 'ccd:4221332d34e1694168c2a0c0b3fd0f27/cis-2:JyP9YD4TswwGeC8X8An8Z';
 const P = '35G83kEaPTNk9DkdkbXtGyRiBvZpxAbqgYSzdLMfJLkKwHU7TE';
-const rec = (over: Partial<AgentRecord> = {}): AgentRecord => ({ owner: P, status: 'Active', revokedAt: null, metadataHash: null, agentUri: null, registeredAt: null, ...over });
+const CARD = '{"name":"Sayso shopper"}';
+const CARD_HASH = createHash('sha256').update(CARD).digest('hex');
+const rec = (over: Partial<AgentRecord> = {}): AgentRecord => ({ owner: P, status: 'Active', revokedAt: null, metadataHash: CARD_HASH, agentUri: null, registeredAt: null, ...over });
 const chainWith = (r: AgentRecord | null) => ({ agentOf: async () => r });
-const base = { agent: REAL, principal: P, network: GENESIS, agentCardB64: '', block: 'b'.repeat(64) };
+const base = { agent: REAL, principal: P, network: GENESIS, agentCardB64: btoa(CARD), block: 'b'.repeat(64) };
 
 describe('agent badge (check 3)', () => {
   it('parses and re-encodes the real testnet badge id', () => {
@@ -25,11 +28,11 @@ describe('agent badge (check 3)', () => {
     expect(await checkBadge({ ...base, network: 'ff'.repeat(32) }, chainWith(rec()))).toMatchObject({ ok: false, reason: /different chain/ });
   });
 
-  it('checks a bundled card against the badge hash', async () => {
-    const card = btoa('{"name":"Sayso shopper"}');
-    const { sha256 } = await import('@noble/hashes/sha2.js');
-    const h = Buffer.from(sha256(new TextEncoder().encode('{"name":"Sayso shopper"}'))).toString('hex');
-    expect((await checkBadge({ ...base, agentCardB64: card }, chainWith(rec({ metadataHash: h })))).ok).toBe(true);
-    expect(await checkBadge({ ...base, agentCardB64: card }, chainWith(rec({ metadataHash: '00'.repeat(32) })))).toMatchObject({ ok: false, reason: /card/ });
+  it('checks the bundled card against the badge hash: good, changed, missing, no hash on chain', async () => {
+    expect(await checkBadge(base, chainWith(rec()))).toMatchObject({ ok: true, detail: /bundled agent card matches/ });
+    expect(await checkBadge({ ...base, agentCardB64: btoa(CARD.replace('shopper', 'Shopper')) }, chainWith(rec()))).toMatchObject({ ok: false, reason: /does not match the badge/ });
+    expect(await checkBadge({ ...base, agentCardB64: '' }, chainWith(rec()))).toMatchObject({ ok: false, reason: /doesn't include the agent card/ });
+    expect(await checkBadge(base, chainWith(rec({ metadataHash: null })))).toMatchObject({ ok: false, reason: /no agent card hash on chain/ });
+    expect(await checkBadge({ ...base, agentCardB64: '%%%' }, chainWith(rec()))).toMatchObject({ ok: false, reason: /base64/ });
   });
 });

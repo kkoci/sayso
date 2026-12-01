@@ -447,6 +447,22 @@ describe('budget and Stop (enforcer stand-in for the contract)', () => {
     expect(body.receipt.mandate_signature).toEqual(mandateSignature);
     expect(body.receipt.identity_proof).toEqual(identityProof);
   });
+
+  it('carries the agent card bytes into the receipt unchanged; refuses a card that is not base64 or too big', async () => {
+    env();
+    const { app, keys } = await liveSetup();
+    const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+    const agentCard = Buffer.from('{"name":"Sayso shopping agent"}\n').toString('base64');
+    const send = async (card: unknown) => app.request('/spike/purchase', {
+      method: 'POST', headers: { authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ mandate, quote, quoteSignature: await signQuote(quote), agentCard: card }),
+    });
+    expect((await send('not base64!')).status).toBe(400);
+    expect((await send(Buffer.alloc(16 * 1024 + 1).toString('base64'))).status).toBe(400);
+    const r = await send(agentCard);
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { receipt: { agent_card: string } }).receipt.agent_card).toBe(agentCard);
+  });
 });
 
 describe('payment signature', () => {

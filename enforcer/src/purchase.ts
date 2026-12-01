@@ -134,6 +134,19 @@ export interface PurchaseBody {
   identityProof?: unknown;
   /** "Allow this once": the principal's signature over approvalMessage(quote_id, amount). */
   overLimitApproval?: AccountTransactionSignature;
+  /** The agent card's bytes (base64), as served at reservation, carried into the receipt so the
+   *  verifier can match them to the badge's on-chain hash (check 3). Not policy: the verifier checks it. */
+  agentCard?: string;
+}
+
+/** Largest agent card the enforcer will carry into a receipt. */
+export const MAX_AGENT_CARD_BYTES = 16 * 1024;
+
+function checkAgentCard(b64: unknown): string {
+  if (b64 === undefined || b64 === '') return '';
+  if (typeof b64 !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || b64.length % 4 !== 0) throw new PurchaseError(400, 'agentCard must be base64');
+  if (Buffer.from(b64, 'base64').length > MAX_AGENT_CARD_BYTES) throw new PurchaseError(400, `agentCard is larger than ${MAX_AGENT_CARD_BYTES} bytes`);
+  return b64;
 }
 
 export async function runPurchase(
@@ -151,6 +164,7 @@ export async function runPurchase(
   } catch (e) {
     throw new PurchaseError(400, (e as Error).message);
   }
+  const agentCard = checkAgentCard(body.agentCard);
 
   // The mandate must name this enforcer and these accounts.
   if (mandate.spending_account !== cfg.spending) throw new PurchaseError(422, 'mandate names a different spending account');
@@ -287,7 +301,7 @@ export async function runPurchase(
     purchase_record: record,
     reservation: { kind: 'register-data-standin', tx: reservation.hash, block: resFinal.block, index: await chain.indexInBlock(reservation.hash) },
     payment: { tx: payment.hash, block: payFinal.block, index: await chain.indexInBlock(payment.hash) },
-    agent_card: '',
+    agent_card: agentCard,
     attestation: { quote: att.attestation, event_log: '', collateral: '', report_data: att.report_data, spend_key: d.keys.spend.publicKeyHex },
     attestation_checked_at: att.attested_at,
     ...(approved ? { over_limit_approval: body.overLimitApproval as SpikeReceipt['quote_signature'] } : {}),

@@ -1,7 +1,8 @@
 // Spec check 3, the agent badge: the mandate's `agent` is a CIS-8004 Agent Registry badge, as a
 // CAIP-19 id `ccd:<chain>/cis-2:<token address>`. As of the reservation block the badge must exist,
-// be Active (not revoked), and be owned by the mandate's principal. When the receipt bundles the
-// agent card, SHA-256 of its bytes must equal the badge's metadata_hash. Browser-safe.
+// be Active (not revoked), and be owned by the mandate's principal. The receipt must bundle the
+// agent card as it was at reservation, and SHA-256 of its bytes must equal the badge's
+// metadata_hash on chain. A receipt without the card fails. Browser-safe.
 import { sha256 } from '@noble/hashes/sha2.js';
 import { concatBytes } from '@noble/hashes/utils.js';
 import { toHex } from '@mandate/receipt';
@@ -120,11 +121,14 @@ export async function checkBadge(
   if (!rec) return { ok: false, reason: 'no such badge in the agent registry at the purchase' };
   if (rec.status !== 'Active' || rec.revokedAt) return { ok: false, reason: `the badge was ${rec.status.toLowerCase()} at the purchase` };
   if (rec.owner !== p.principal) return { ok: false, reason: `the badge belonged to ${rec.owner}, not the permission's principal` };
-  let card = 'agent card not bundled in this receipt';
-  if (p.agentCardB64) {
-    const bytes = Uint8Array.from(atob(p.agentCardB64), (c) => c.charCodeAt(0));
-    if (toHex(sha256(bytes)) !== rec.metadataHash) return { ok: false, reason: "the bundled agent card does not match the badge's hash" };
-    card = 'bundled agent card matches the badge';
+  if (!p.agentCardB64) return { ok: false, reason: "the receipt doesn't include the agent card, so it can't be matched to the badge" };
+  if (!rec.metadataHash) return { ok: false, reason: 'the badge has no agent card hash on chain to match the bundled card against' };
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(p.agentCardB64), (c) => c.charCodeAt(0));
+  } catch {
+    return { ok: false, reason: 'the bundled agent card is not valid base64' };
   }
-  return { ok: true, badge, record: rec, detail: `badge active and owned by the principal at the reservation block; ${card}` };
+  if (toHex(sha256(bytes)) !== rec.metadataHash) return { ok: false, reason: "the bundled agent card does not match the badge's hash" };
+  return { ok: true, badge, record: rec, detail: 'badge active and owned by the principal at the reservation block; bundled agent card matches the badge' };
 }

@@ -81,6 +81,9 @@ export interface ServerDeps {
   store: Store;
   /** Wall clock for feed timestamps only (display). Policy time is chain time, in the enforcer. */
   now?: () => number;
+  /** The agent card's bytes (base64), the file hosted at the badge's agent_uri. Sent with every
+   *  purchase so the receipt bundles it (verifier check 3). Undefined: receipts fail check 3. */
+  agentCard?: string;
   /** AGENT_MODE. 'llm' needs `create` (the model call). Default 'script'. */
   agent?: { mode: 'script' | 'llm'; create?: CreateMessage };
 }
@@ -336,7 +339,7 @@ export function createServer(d: ServerDeps): Hono {
       const qid = quoteId(quote); // validates
       const quoteSignature = await d.signQuote(quote);
       try {
-        const r = await d.enforcer.purchase({ mandate: p.mandate, quote, quoteSignature, mandateSignature: p.mandateSignature, identityProof: p.identityProof });
+        const r = await d.enforcer.purchase({ mandate: p.mandate, quote, quoteSignature, mandateSignature: p.mandateSignature, identityProof: p.identityProof, agentCard: d.agentCard });
         d.store.receipts.set(r.purchase_id, r.receipt);
         addEvent('bought', `Bought ${product.name}`, `${money(product.price)} at ${shopName}.`, { receiptId: r.purchase_id });
         return { status: 'bought', receiptId: r.purchase_id, message: `Paid ${money(product.price)} for ${product.name}.` };
@@ -430,7 +433,7 @@ export function createServer(d: ServerDeps): Hono {
     try {
       const r = await d.enforcer.purchase({
         mandate: p.mandate, quote: pq.quote, quoteSignature: pq.quoteSignature, mandateSignature: p.mandateSignature,
-        identityProof: p.identityProof, overLimitApproval: body.signature,
+        identityProof: p.identityProof, overLimitApproval: body.signature, agentCard: d.agentCard,
       });
       d.store.receipts.set(r.purchase_id, r.receipt);
       d.store.pending = null;

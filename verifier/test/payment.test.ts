@@ -14,7 +14,7 @@ import {
 } from '@mandate/receipt';
 import type { ChainPayload, ChainTx } from '../src/blockitems.js';
 import { checkPayment, type PaymentChain } from '../src/payment.js';
-import { SAMPLE_BADGE } from '../src/sample.js';
+import { SAMPLE_AGENT_CARD, SAMPLE_BADGE } from '../src/sample.js';
 
 const A = {
   spending: '3Cn4s3SJMEXMTroMva4pEM5WGER1CVKtj1nk6ypKwg7AJV6JqA',
@@ -108,7 +108,7 @@ async function world() {
     txAt: async (b, i) => blocks[b]?.txs.find((t) => t.index === i) ?? null,
     finalizedIn: async (tx) => Object.entries(blocks).find(([, b]) => b.txs.some((t) => t.hashFromNode === tx))?.[0] ?? null,
     accountInfo: async (a) => info(a, keys[a]!),
-    agentOf: async (_c, t) => (t === '0700000000000000' ? { owner: mandate.principal_account, status: 'Active', revokedAt: null, metadataHash: null, agentUri: null, registeredAt: null } : null),
+    agentOf: async (_c, t) => (t === '0700000000000000' ? { owner: mandate.principal_account, status: 'Active', revokedAt: null, metadataHash: createHash('sha256').update(SAMPLE_AGENT_CARD).digest('hex'), agentUri: null, registeredAt: null } : null),
   };
   const rd = reportData(pid, pay.hashFromNode, mandate.enforcer.spend_key);
   const fakeQuote = new Uint8Array(1000);
@@ -118,7 +118,7 @@ async function world() {
     v: 1, mandate, mandate_signature: '', identity_proof: null, quote, quote_signature: await sigOf(quote), purchase_record: record,
     reservation: { kind: 'register-data-standin', tx: res.hashFromNode, block: 'b1'.repeat(32), index: 0 },
     payment: { tx: pay.hashFromNode, block: 'b2'.repeat(32), index: 0 },
-    agent_card: '',
+    agent_card: Buffer.from(SAMPLE_AGENT_CARD).toString('base64'),
     attestation: { quote: attestation, event_log: '', collateral: '', report_data: toHex(rd), spend_key: mandate.enforcer.spend_key },
     attestation_checked_at: formatTimestamp(T0 + 12),
   };

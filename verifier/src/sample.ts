@@ -29,6 +29,11 @@ const SEEDS = { owner: '01'.repeat(32), spend: '02'.repeat(32), controlOwner: '0
 const CRED = 'a'.repeat(96);
 /** A sample registry badge (token 7 on <12802,0>), owned by the sample principal. */
 export const SAMPLE_BADGE = badgeId('4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796', 7n);
+/** The sample agent card: its SHA-256 is the sample badge's metadata_hash. */
+export const SAMPLE_AGENT_CARD = new TextEncoder().encode(
+  JSON.stringify({ type: 'https://eips.ethereum.org/EIP-8004#registration-v1', name: 'Sayso shopping agent (SAMPLE)', version: '1.0.0' }, null, 2) + '\n',
+);
+const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 export const SAMPLE_BLOCKS = { reservation: 'b1'.repeat(32), payment: 'b2'.repeat(32) };
 
 const pub = async (s: string) => toHex(await ed.getPublicKeyAsync(hexToBytes(s)));
@@ -136,7 +141,7 @@ export async function sampleWorld(opts: { overLimit?: boolean; approve?: boolean
     accountInfo,
     agentOf: async (c, tokenIdHex) =>
       c.index === 12802n && tokenIdHex === '0700000000000000'
-        ? { owner: SAMPLE_ACCOUNTS.principal, status: 'Active', revokedAt: null, metadataHash: null, agentUri: null, registeredAt: '2026-12-08T20:00:00Z' }
+        ? { owner: SAMPLE_ACCOUNTS.principal, status: 'Active', revokedAt: null, metadataHash: toHex(sha256(SAMPLE_AGENT_CARD)), agentUri: 'https://example.invalid/sample-agent-card.json', registeredAt: '2026-12-08T20:00:00Z' }
         : null,
   };
   const identityProof = {
@@ -169,7 +174,7 @@ export async function sampleWorld(opts: { overLimit?: boolean; approve?: boolean
     purchase_record: record,
     reservation: { kind: 'register-data-standin', tx: res.hashFromNode, block: SAMPLE_BLOCKS.reservation, index: 0 },
     payment: { tx: pay.hashFromNode, block: SAMPLE_BLOCKS.payment, index: 0 },
-    agent_card: '',
+    agent_card: b64(SAMPLE_AGENT_CARD),
     attestation: { quote: attestation, event_log: '', collateral: '', report_data: toHex(rd), spend_key: mandate.enforcer.spend_key },
     attestation_checked_at: iso(T0 + 2),
     ...(opts.overLimit && opts.approve !== false

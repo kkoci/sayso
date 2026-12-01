@@ -9,8 +9,11 @@
 //                   ANTHROPIC_API_KEY or an `ant auth login` profile; the key is never logged)
 //   AGENT_MODEL     default claude-opus-5-5
 //   SAYSO_AGENT_BADGE the agent's registry badge id, ccd:<chain>/cis-2:<token address>
+//   SAYSO_AGENT_CARD_FILE the agent card, the exact bytes hosted at the badge's agent_uri
+//                   (default out/badge/card.json if it exists); bundled into every receipt
 //
 // State (permission, feed, receipts) lives in out/app/ (git-ignored).
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { serve } from '@hono/node-server';
@@ -116,6 +119,13 @@ if (agentMode === 'llm') {
   const client = new Anthropic();
   create = (params) => client.beta.messages.create(params);
 }
+// The agent card, bundled into receipts so the verifier can match it to the badge's hash (check 3).
+const cardFile = process.env.SAYSO_AGENT_CARD_FILE ?? join(ROOT, 'out/badge/card.json');
+const agentCardBytes = existsSync(cardFile) ? readFileSync(cardFile) : null;
+console.log(agentCardBytes
+  ? `agent-card=loaded sha256 ${createHash('sha256').update(agentCardBytes).digest('hex')} (must equal the badge's metadata_hash)`
+  : 'agent-card=missing: receipts will fail "To this agent" until SAYSO_AGENT_CARD_FILE is set');
+
 const app = createServer({
   config: {
     shopName: 'Cellar & Co',
@@ -147,6 +157,7 @@ const app = createServer({
   signQuote,
   store: fileStore(),
   agent: { mode: agentMode, create },
+  agentCard: agentCardBytes?.toString('base64'),
 });
 
 const port = Number(process.env.APP_PORT ?? 8787);

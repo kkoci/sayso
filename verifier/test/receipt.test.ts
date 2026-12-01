@@ -30,6 +30,22 @@ describe('checkReceipt (identity + payment) on the sample receipt', () => {
     expect(v).toMatchObject({ result: 'NOT_AUTHORISED', check: '10' });
   });
 
+  it('the bundled agent card: the right card passes check 3, a changed card or no card fails it', async () => {
+    const w = await sampleWorld();
+    const good = await checkReceipt(w.receipt, w);
+    expect(good.result).toBe('AUTHORISED');
+    expect(good.payment.checks.find((c) => c.check === '3')!.detail).toMatch(/bundled agent card matches the badge/);
+
+    const changed = clone(w.receipt);
+    const card = atob(changed.agent_card).replace('Sayso shopping agent', 'Sayso shopping agent!');
+    changed.agent_card = btoa(card);
+    expect(await checkReceipt(changed, w)).toMatchObject({ result: 'NOT_AUTHORISED', check: '3', reason: /does not match the badge/ });
+
+    const missing = clone(w.receipt);
+    missing.agent_card = '';
+    expect(await checkReceipt(missing, w)).toMatchObject({ result: 'NOT_AUTHORISED', check: '3', reason: /doesn't include the agent card/ });
+  });
+
   it('over the limit with the principal one-time approval passes check 5', async () => {
     const w = await sampleWorld({ overLimit: true });
     const v = await checkReceipt(w.receipt, w);

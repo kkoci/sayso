@@ -73,8 +73,8 @@ export async function checkPayment(receipt: SpikeReceipt, chain: PaymentChain): 
     r.require(anchored.purchaseId === pid, '7', 'reservation is for a different purchase');
     r.pass('7', `reservation ${res.hashFromNode} from CONTROL commits to this purchase_id and tx_hash ${anchored.txHash.slice(0, 16)}…`);
 
-    // 3. Agent badge as of the reservation block: exists, Active, owned by the principal; bundled
-    //    card (if any) matches its hash.
+    // 3. Agent badge as of the reservation block: exists, Active, owned by the principal; the
+    //    bundled card matches its hash (a receipt without the card fails).
     const badge = await checkBadge({
       agent: mandate.agent, principal: mandate.principal_account, network: mandate.network,
       agentCardB64: receipt.agent_card ?? '', block: receipt.reservation.block,

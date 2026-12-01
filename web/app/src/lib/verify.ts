@@ -54,7 +54,7 @@ const FAIL_TEXT: Record<string, string> = {
   '2b': 'The age proof was made for a different permission.',
   '2c': 'The age proof belongs to someone else.',
   '2d': "The age proof doesn't show what the permission asked for.",
-  '3': "This agent isn't registered to the person, or its registration was revoked.",
+  '3': "This agent isn't registered to the person, its registration was revoked, or its description doesn't match what was registered.",
   '4': "The shop's signature doesn't match. This may not be the shop's price.",
   '5': 'This purchase was outside what the person allowed.',
   '6': "The price on this receipt was changed. It doesn't match what was paid.",

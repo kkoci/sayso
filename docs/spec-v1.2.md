@@ -168,7 +168,7 @@ Putting a public key in the report data is not enough on its own: the report dat
 
 - `agent` is the canonical network-qualified badge ID from Concordium's Agent Registry.
 - The verifier resolves the badge and checks, as of the reservation block: status active, owner = `principal_account` (or a documented link to it), card hash intact.
-- The agent card is fetched from a URL and only its hash is on-chain. The receipt bundles the card's bytes as they were at reservation, so the check still works if the URL changes later.
+- The agent card is fetched from a URL and only its hash is on-chain. The receipt bundles the card's bytes as they were at reservation, so the check still works if the URL changes later. The app hands the enforcer the card's bytes with each purchase and the enforcer copies them into the receipt unchanged; it doesn't vouch for them. Check 3 fails a receipt that has no card, or whose card doesn't hash to the badge's `metadata_hash` (added 2 Dec).
 - If the badge is later transferred or revoked, old receipts are judged on the state at their reservation. Today's owner is never applied to an old purchase.
 
 ## The receipt

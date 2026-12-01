@@ -5,7 +5,7 @@ import { AccountAddress, buildBasicAccountSigner, signMessage } from '@concordiu
 import {
   approvalMessage, idSignMessage, mandateId, quoteId, revokeMessage, type AccountSignatureMap, type Mandate,
 } from '@mandate/receipt';
-import { SAMPLE_ACCOUNTS, SAMPLE_BLOCKS, sampleWorld } from '@mandate/verifier/sample';
+import { SAMPLE_ACCOUNTS, SAMPLE_AGENT_CARD, SAMPLE_BLOCKS, sampleWorld } from '@mandate/verifier/sample';
 import { DstackV1 } from '../../../enforcer/src/dstack.js';
 import { deriveKeys } from '../../../enforcer/src/keys.js';
 import { InMemoryLedger, newPolicy, registerPurchaseRoute } from '../../../enforcer/src/purchase.js';
@@ -53,6 +53,7 @@ export async function harness(opts: { agent?: { mode: 'script' | 'llm'; create?:
   const identityProof = { sample: true, challenge: mid, credential: `did:ccd:testnet:cred:${'a'.repeat(96)}` };
 
   const store = memoryStore();
+  const agentCard = Buffer.from(SAMPLE_AGENT_CARD).toString('base64');
   const app = createServer({
     config: { shopName: 'Cellar & Co', shopAccount: SAMPLE_ACCOUNTS.shop, spendingAccount: SAMPLE_ACCOUNTS.spending, controlAccount: SAMPLE_ACCOUNTS.control, network: mandate.network, agent: mandate.agent },
     enforcer: enforcerClient((path, init) => Promise.resolve(enforcerApp.request(path, init)), TOKEN),
@@ -63,6 +64,7 @@ export async function harness(opts: { agent?: { mode: 'script' | 'llm'; create?:
     signQuote: (q) => signMessage(AccountAddress.fromBase58(SAMPLE_ACCOUNTS.shop), idSignMessage(quoteId(q)), buildBasicAccountSigner(SEED.shop)) as Promise<AccountSignatureMap>,
     store,
     agent: opts.agent,
+    agentCard,
   });
 
   const post = async (path: string, body: unknown = {}) => {
@@ -84,7 +86,7 @@ export async function harness(opts: { agent?: { mode: 'script' | 'llm'; create?:
     return out.filter((t) => t.kind === 'transferWithMemo');
   };
   return {
-    app, post, live, store, mandate, mid, givePermission, runAgent, paid, ledger, policy,
+    app, post, live, store, mandate, mid, givePermission, runAgent, paid, ledger, policy, world: w, agentCard,
     signStop: () => signAs(revokeMessage(mid)),
     signApproval: (qid: string, amount: string, seed?: string) => signAs(approvalMessage(qid, amount), seed),
   };

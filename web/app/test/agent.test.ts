@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import { AGENT_MODEL, type CreateMessage } from '../server/agent-llm.js';
 import { INJECTION } from '../server/app.js';
+import { checkBadge } from '@mandate/verifier/badge';
 import { harness } from './harness.js';
 
 type Block = Anthropic.Beta.Messages.BetaContentBlock;
@@ -113,6 +114,10 @@ describe('Allow this once, through the app', () => {
     expect(s.events[0]).toMatchObject({ kind: 'bought', title: 'Bought Barolo Riserva 2016', detail: '80 CCD at Cellar & Co. You allowed it once.' });
     const receipt = h.store.receipts.get(String(ok.body.receiptId))!;
     expect(receipt.over_limit_approval).toBeTruthy();
+    // The agent card rides along, byte for byte, and matches the badge (check 3).
+    expect(receipt.agent_card).toBe(h.agentCard);
+    const badge = await checkBadge({ agent: receipt.mandate.agent, principal: receipt.mandate.principal_account, network: receipt.mandate.network, agentCardB64: receipt.agent_card, block: receipt.reservation.block }, h.world.payment);
+    expect(badge).toMatchObject({ ok: true, detail: /bundled agent card matches the badge/ });
     expect((await h.paid()).map((t) => t.amount)).toEqual([30_000_000n, 80_000_000n]);
   });
 
