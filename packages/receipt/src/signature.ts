@@ -31,3 +31,14 @@ export function walletSignMessageObject(idHex: string): { data: string; schema: 
   assertHex(idHex, 'id', 32);
   return { data: idHex, schema: ID_SIGN_SCHEMA_BASE64 };
 }
+
+/**
+ * What the principal signs to stop a mandate (Sayso's "Stop my agent"). A plain-text wallet
+ * message, so the wallet shows the person what they are signing, and it can never be confused with
+ * the mandate signature (which is over the 32 raw bytes of mandate_id). Not a domain hash: nothing
+ * in the receipt is computed from it.
+ */
+export function revokeMessage(mandateIdHex: string): string {
+  assertHex(mandateIdHex, 'mandate_id', 32);
+  return `Sayso: stop permission ${mandateIdHex}`;
+}

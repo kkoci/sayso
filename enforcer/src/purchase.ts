@@ -22,11 +22,12 @@ import {
   reservationStandinData, txExpiry, validateMandate, validateQuote,
   type Mandate, type Quote, type SpikeReceipt,
 } from '@mandate/receipt';
+import { Budget, BudgetError, Revocations } from './policy.js';
 import { Broadcaster, buildPayment, buildRegisterData, grpcClient, nextNonce, type BuiltTx } from './concordium.js';
 import { attestPurchase, bearerOk, type AppDeps, type PurchaseLedger } from './server.js';
 
-/** Run-1 hard caps. */
-export const MAX_MICRO_CCD = 1_000_000n;
+/** Hard cap per purchase, whatever the mandate says (testnet demo: 50 CCD; run 1 was 1 CCD). */
+export const MAX_MICRO_CCD = 50_000_000n;
 export const ENCLAVE_KEY_INDEX = 1;
 
 export class InMemoryLedger implements PurchaseLedger {
@@ -108,11 +109,26 @@ export interface PurchaseResult {
   timings_ms?: Record<string, number>;
 }
 
+export interface PolicyState {
+  budget: Budget;
+  revocations: Revocations;
+}
+
+export interface PurchaseBody {
+  mandate: Mandate;
+  quote: Quote;
+  quoteSignature: AccountTransactionSignature;
+  /** The principal's signature over mandate_id, carried into the receipt (verifier check 1). */
+  mandateSignature?: AccountTransactionSignature;
+  /** The principal's identity proof (presentation JSON), carried into the receipt (verifier check 2). */
+  identityProof?: unknown;
+}
+
 export async function runPurchase(
-  d: Pick<AppDeps, 'keys' | 'dstack' | 'info'> & { ledger: InMemoryLedger },
+  d: Pick<AppDeps, 'keys' | 'dstack' | 'info'> & { ledger: InMemoryLedger } & PolicyState,
   cfg: PurchaseConfig,
   chain: PurchaseChain,
-  body: { mandate: Mandate; quote: Quote; quoteSignature: AccountTransactionSignature },
+  body: PurchaseBody,
   opts: { dryRun: boolean },
 ): Promise<PurchaseResult> {
   const t0 = Date.now(); // timings only, never policy
@@ -131,14 +147,17 @@ export async function runPurchase(
   if (!mandate.enforcer.allowed_code.includes(d.info.compose_hash)) throw new PurchaseError(422, "this enforcer's compose hash is not in the mandate's allowed_code");
 
   // Run-1 hard caps.
-  if (quote.token.kind !== 'CCD') throw new PurchaseError(422, 'run 1 pays CCD only');
-  if (BigInt(quote.amount) > MAX_MICRO_CCD) throw new PurchaseError(422, 'run-1 cap: amount must be at most 1 CCD');
-  if (quote.pay_to !== cfg.shop) throw new PurchaseError(422, 'run-1 cap: pay_to must be SHOP');
+  if (quote.token.kind !== 'CCD') throw new PurchaseError(422, 'this enforcer pays CCD only');
+  if (BigInt(quote.amount) > MAX_MICRO_CCD) throw new PurchaseError(422, `hard cap: amount must be at most ${MAX_MICRO_CCD} microCCD`);
+  if (quote.pay_to !== cfg.shop) throw new PurchaseError(422, 'hard cap: pay_to must be SHOP');
 
   const mid = mandateId(mandate);
+  // Revoked mandates get no new reservations (spec "Revocation: the one rule").
+  if (d.revocations.get(mid)) throw new PurchaseError(403, 'mandate revoked: the principal stopped this permission');
   // Expiry is checked against chain time, not the host clock.
   const t = await chain.chainTime();
-  const problems = quoteFitsMandate(mandate, mid, quote, { at: t });
+  const used = d.budget.status(mid);
+  const problems = quoteFitsMandate(mandate, mid, quote, { at: t, spentAndReserved: used.spent + used.reserved });
   if (problems.length) throw new PurchaseError(422, `quote does not fit mandate: ${problems.map((p) => `${p.field}: ${p.reason}`).join('; ')}`);
 
   const qid = quoteId(quote);
@@ -190,26 +209,48 @@ export async function runPurchase(
   if (opts.dryRun) return { ...result, timings_ms: { sign: signMs } };
   if (!chain.broadcaster.isEnabled) throw new PurchaseError(403, 'broadcast disabled on this enforcer (ENFORCER_ALLOW_BROADCAST is not 1)');
 
-  // Reserve first, wait for finalization; only then send the payment.
-  const tRes0 = Date.now();
-  await sendAndCheck(chain, reservation, 'reservation');
-  const resFinal = await chain.broadcaster.waitFinalized(reservation.hash);
-  if (resFinal.outcome !== 'success') throw new PurchaseError(502, `reservation rejected on chain (${reservation.hash}); payment NOT sent`);
-  const reserveMs = Date.now() - tRes0;
+  // Budget first (stand-in for the contract's cap check), then reserve on chain and wait for
+  // finalization; only then send the payment.
+  const amount = BigInt(quote.amount);
+  try {
+    d.budget.reserve(mid, amount, BigInt(mandate.cap));
+  } catch (e) {
+    if (e instanceof BudgetError) throw new PurchaseError(422, e.message);
+    throw e;
+  }
+  let paymentSent = false;
+  let resFinal: { block: string; outcome: 'success' | 'reject' };
+  let payFinal: { block: string; outcome: 'success' | 'reject' };
+  let reserveMs: number;
+  let payMs: number;
+  try {
+    const tRes0 = Date.now();
+    await sendAndCheck(chain, reservation, 'reservation');
+    resFinal = await chain.broadcaster.waitFinalized(reservation.hash);
+    if (resFinal.outcome !== 'success') throw new PurchaseError(502, `reservation rejected on chain (${reservation.hash}); payment NOT sent`);
+    reserveMs = Date.now() - tRes0;
 
-  const tPay0 = Date.now();
-  await sendAndCheck(chain, payment, 'payment');
-  const payFinal = await chain.broadcaster.waitFinalized(payment.hash);
-  if (payFinal.outcome !== 'success') throw new PurchaseError(502, `payment rejected on chain (${payment.hash})`);
-  const payMs = Date.now() - tPay0;
+    const tPay0 = Date.now();
+    await sendAndCheck(chain, payment, 'payment');
+    paymentSent = true;
+    payFinal = await chain.broadcaster.waitFinalized(payment.hash);
+    if (payFinal.outcome !== 'success') throw new PurchaseError(502, `payment rejected on chain (${payment.hash})`);
+    payMs = Date.now() - tPay0;
+  } catch (e) {
+    // Release only when the payment was never sent. A sent payment can still land until its
+    // expiry, so its reservation stays counted (spec release rule: never on a timeout).
+    if (!paymentSent) d.budget.release(mid, amount);
+    throw e;
+  }
+  d.budget.settle(mid, amount);
 
   const att = await attestPurchase(d, pid, payment.hash);
 
   const receipt: SpikeReceipt = {
     v: 1,
     mandate,
-    mandate_signature: '',
-    identity_proof: null,
+    mandate_signature: body.mandateSignature ?? '',
+    identity_proof: body.identityProof ?? null,
     quote,
     quote_signature: quoteSignature as SpikeReceipt['quote_signature'],
     purchase_record: record,
@@ -234,9 +275,47 @@ async function sendAndCheck(chain: PurchaseChain, tx: BuiltTx, what: string) {
   }
 }
 
-/** Mount POST /spike/purchase. Config from env: MANDATE_SPENDING, MANDATE_CONTROL, MANDATE_SHOP. */
-export function registerPurchaseRoute(app: Hono, d: AppDeps, chain: PurchaseChain = grpcPurchaseChain()) {
+/**
+ * Mount POST /spike/purchase, POST /revoke and GET /mandates/:id.
+ * Config from env: MANDATE_SPENDING, MANDATE_CONTROL, MANDATE_SHOP.
+ */
+export function registerPurchaseRoute(
+  app: Hono, d: AppDeps, chain: PurchaseChain = grpcPurchaseChain(),
+  policy: PolicyState = { budget: new Budget(), revocations: new Revocations() },
+) {
   let inFlight = false;
+
+  // Budget and revocation status of a mandate. Public: a shop asks this before selling.
+  app.get('/mandates/:id', (c) => {
+    const id = c.req.param('id');
+    if (!/^[0-9a-f]{64}$/.test(id)) return c.json({ error: 'expected a mandate_id' }, 400);
+    const { spent, reserved } = policy.budget.status(id);
+    const rev = policy.revocations.get(id);
+    return c.json({ mandate_id: id, spent: String(spent), reserved: String(reserved), revoked: rev ? { at: rev.at } : null });
+  });
+
+  // Stop: the principal's wallet signature over revokeMessage(mandate_id). No bearer token: the
+  // signature is the authority, and repeating it is harmless.
+  app.post('/revoke', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { mandate?: Mandate; signature?: AccountTransactionSignature } | null;
+    try {
+      validateMandate(body?.mandate);
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 400);
+    }
+    if (!body?.signature || typeof body.signature !== 'object') return c.json({ error: 'signature missing' }, 400);
+    const m = body.mandate as Mandate;
+    const mid = mandateId(m);
+    try {
+      const info = await chain.accountInfo(m.principal_account);
+      const r = await policy.revocations.revoke(mid, m.principal_account, body.signature, info, await chain.chainTime());
+      return c.json({ revoked: true, mandate_id: mid, at: r.at });
+    } catch (e) {
+      if (e instanceof BudgetError) return c.json({ error: e.message }, 403);
+      return c.json({ error: (e as Error).message }, 502);
+    }
+  });
+
   app.post('/spike/purchase', async (c) => {
     if (!bearerOk(c.req.header('authorization'), d.token)) return c.json({ error: 'unauthorised' }, 401);
     const cfg = { spending: process.env.MANDATE_SPENDING ?? '', control: process.env.MANDATE_CONTROL ?? '', shop: process.env.MANDATE_SHOP ?? '' };
@@ -245,7 +324,7 @@ export function registerPurchaseRoute(app: Hono, d: AppDeps, chain: PurchaseChai
     inFlight = true;
     try {
       const body = await c.req.json();
-      const r = await runPurchase({ ...d, ledger: d.ledger as InMemoryLedger }, cfg, chain, body, { dryRun: c.req.query('dry_run') === '1' });
+      const r = await runPurchase({ ...d, ...policy, ledger: d.ledger as InMemoryLedger }, cfg, chain, body, { dryRun: c.req.query('dry_run') === '1' });
       return c.json(r);
     } catch (e) {
       if (e instanceof PurchaseError) return c.json({ error: e.message }, e.status);

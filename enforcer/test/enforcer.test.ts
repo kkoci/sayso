@@ -6,7 +6,7 @@ import {
   AccountAddress, AccountTransactionV0, buildBasicAccountSigner, signMessage, verifyAccountSignature,
   type AccountInfo,
 } from '@concordium/web-sdk';
-import { decodePurchaseMemo, hexToBytes, mandateId, quoteId, reportData, toHex, type Mandate, type Quote } from '@mandate/receipt';
+import { decodePurchaseMemo, hexToBytes, mandateId, quoteId, reportData, revokeMessage, toHex, type Mandate, type Quote } from '@mandate/receipt';
 import { AgentTooOldError, DstackV1, type DstackTransport } from '../src/dstack.js';
 import { CONTROL_DOMAIN, KeySelfCheckError, SPEND_DOMAIN, deriveKeys } from '../src/keys.js';
 import { createApp } from '../src/server.js';
@@ -176,7 +176,7 @@ describe('routes', () => {
   it('enforces the run-1 caps and the one-in-flight rule', async () => {
     const { app, keys } = await setup({ nextNonce: async () => ({ nonce: 1n, allFinal: false }) });
     const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
-    const big = { ...quote, amount: '1000001' };
+    const big = { ...quote, amount: '50000001' };
     const post = async (q: Quote) => app.request('/spike/purchase?dry_run=1', {
       method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ mandate, quote: q, quoteSignature: await signQuote(q) }),
     });
@@ -239,6 +239,102 @@ describe('routes', () => {
       }
     }
     expect(all).toContain(keys.spend.publicKeyHex);
+  });
+});
+
+describe('budget and Stop (enforcer stand-in for the contract)', () => {
+  const PRINCIPAL_KEY = '66'.repeat(32);
+  const env = () => {
+    process.env.MANDATE_SPENDING = ACCOUNTS.spending;
+    process.env.MANDATE_CONTROL = ACCOUNTS.control;
+    process.env.MANDATE_SHOP = ACCOUNTS.shop;
+  };
+  /** A chain where broadcasting "works": every tx finalizes, in its own block. */
+  async function liveSetup() {
+    const shopPub = await pub(SHOP_KEY);
+    const principalPub = await pub(PRINCIPAL_KEY);
+    let n = 0;
+    return setup({
+      accountInfo: async (a) => fakeAccountInfo(a, { 0: a === ACCOUNTS.principal ? principalPub : shopPub }),
+      broadcaster: {
+        isEnabled: true,
+        send: async (tx) => { await new Promise((r) => setTimeout(r, 5)); return tx.hash; },
+        waitFinalized: async () => { await new Promise((r) => setTimeout(r, 5)); return { block: (++n).toString(16).padStart(64, '0'), outcome: 'success' as const }; },
+      },
+    });
+  }
+  const buy = async (app: Awaited<ReturnType<typeof setup>>['app'], mandate: Mandate, q: Quote) =>
+    app.request('/spike/purchase', {
+      method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ mandate, quote: q, quoteSignature: await signQuote(q) }),
+    });
+
+  it('keeps a running total: 40 then 40 on a 50 cap, the second is refused and nothing is sent', async () => {
+    env();
+    const { app, keys } = await liveSetup();
+    const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+    const q1 = { ...quote, amount: '40000000', quote_nonce: '01'.repeat(16) };
+    const q2 = { ...quote, amount: '40000000', quote_nonce: '02'.repeat(16) };
+    const r1 = await buy(app, mandate, q1);
+    expect(r1.status, await r1.clone().text()).toBe(200);
+    const r2 = await buy(app, mandate, q2);
+    expect(r2.status).toBe(422);
+    expect(await r2.text()).toMatch(/over the mandate cap/);
+    const st = (await (await app.request(`/mandates/${mandateId(mandate)}`)).json()) as { spent: string; reserved: string };
+    expect(st).toMatchObject({ spent: '40000000', reserved: '0' });
+  });
+
+  it('concurrent 40 + 40 on a 50 cap: exactly one goes through', async () => {
+    env();
+    const { app, keys } = await liveSetup();
+    const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+    const q1 = { ...quote, amount: '40000000', quote_nonce: '03'.repeat(16) };
+    const q2 = { ...quote, amount: '40000000', quote_nonce: '04'.repeat(16) };
+    const [a, b] = await Promise.all([buy(app, mandate, q1), buy(app, mandate, q2)]);
+    const codes = [a.status, b.status].sort();
+    expect(codes[0]).toBe(200);
+    expect([409, 422]).toContain(codes[1]);
+    const st = (await (await app.request(`/mandates/${mandateId(mandate)}`)).json()) as { spent: string };
+    expect(st.spent).toBe('40000000');
+  });
+
+  it('Stop: a revocation signed by the principal blocks the next purchase; a stranger cannot stop it', async () => {
+    env();
+    const { app, keys } = await liveSetup();
+    const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+    mandate.principal_account = ACCOUNTS.principal;
+    const mid = mandateId(mandate);
+    const q = { ...quote, mandate_id: mid };
+    const sign = (seed: string) => signMessage(AccountAddress.fromBase58(ACCOUNTS.principal), revokeMessage(mid), buildBasicAccountSigner(seed));
+
+    const bad = await app.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate, signature: await sign('77'.repeat(32)) }) });
+    expect(bad.status).toBe(403);
+    const before = (await (await app.request(`/mandates/${mid}`)).json()) as { revoked: unknown };
+    expect(before.revoked).toBeNull();
+
+    const ok = await app.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate, signature: await sign(PRINCIPAL_KEY) }) });
+    expect(ok.status, await ok.clone().text()).toBe(200);
+    const after = (await (await app.request(`/mandates/${mid}`)).json()) as { revoked: { at: number } | null };
+    expect(after.revoked?.at).toBeTypeOf('number');
+
+    const r = await buy(app, mandate, q);
+    expect(r.status).toBe(403);
+    expect(await r.text()).toMatch(/revoked/);
+  });
+
+  it('carries the mandate signature and identity proof into the receipt', async () => {
+    env();
+    const { app, keys } = await liveSetup();
+    const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+    const mandateSignature = { 0: { 0: 'ab'.repeat(64) } };
+    const identityProof = { presentation: 'x' };
+    const r = await app.request('/spike/purchase', {
+      method: 'POST', headers: { authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ mandate, quote, quoteSignature: await signQuote(quote), mandateSignature, identityProof }),
+    });
+    const body = (await r.json()) as { receipt: { mandate_signature: unknown; identity_proof: unknown } };
+    expect(r.status).toBe(200);
+    expect(body.receipt.mandate_signature).toEqual(mandateSignature);
+    expect(body.receipt.identity_proof).toEqual(identityProof);
   });
 });
 
