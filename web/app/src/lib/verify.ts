@@ -135,7 +135,8 @@ export async function verify(receipt: SpikeReceipt, chains: { payment: PaymentCh
   const all = [...v.identity.checks, ...v.payment.checks];
   // A thrown error (network, malformed input) shows up as a check id outside the spec's table.
   const unknown = all.find((c) => !c.ok && !(c.check in GROUP_OF));
-  if (unknown) {
+  const known = all.find((c) => !c.ok && c.check in GROUP_OF);
+  if (unknown && !known) {
     if (/fetch|network|unavailable|timeout|deadline|grpc|failed to/i.test(unknown.detail)) return errorOutcome();
     return { kind: 'changed', headline: 'No. This receipt was changed.', sub: "It isn't a complete Sayso receipt. Do not trust this purchase.", rows: [], verdict: v };
   }

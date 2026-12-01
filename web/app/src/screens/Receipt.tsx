@@ -48,6 +48,7 @@ export function ReceiptCheck({ id: initialId }: { id?: string }) {
       const chains = await api.chains();
       setChainLabel(chains.label);
       const o = await verify(r, chains, api.preview);
+      if (import.meta.env.DEV) console.debug('[verify]', JSON.stringify({ kind: o.kind, verdict: o.verdict && { result: o.verdict.result, check: o.verdict.check, reason: o.verdict.reason, identity: o.verdict.identity.checks, payment: o.verdict.payment.checks } }));
       if (my !== run.current) return;
       setPrev(stagger ? null : outcome);
       setOutcome(o);
@@ -159,7 +160,7 @@ export function ReceiptCheck({ id: initialId }: { id?: string }) {
               <h1>{outcome.headline}</h1>
             </div>
             <p className="sub">{outcome.sub}{api.preview && ` Read from the ${chainLabel}.`}</p>
-            {outcome.kind !== 'error' && original && (
+            {(outcome.kind === 'allowed' || tampered) && original && (
               <div className="verdict-actions">
                 {(id || original) && <button className="btn btn-ghost btn-sm" onClick={copy}>{copied ? 'Link copied' : 'Copy link'}</button>}
                 {tampered ? (
