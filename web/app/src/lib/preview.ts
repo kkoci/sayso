@@ -26,11 +26,11 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean; autoBuyAf
   const state: LiveState = {
     permission: { mandateId: '00'.repeat(32), category: 'wine', cap: '50000000', expiry: '2026-12-08T23:59:59Z', principal: '', approvedAt: at(21, 8) },
     budget: { spent: opts.empty ? '0' : '30000000', reserved: '0', revoked: false },
-    events: opts.empty ? [ev(at(21, 9), 'looking', 'Started looking', 'You said yes at 21:08.')] : [
+    events: opts.empty ? [ev(at(21, 8), 'yes', 'You said yes', 'At 21:08. Your agent starts when you send it.')] : [
       { ...ev(at(21, 42), 'asked', `Asked you about an ${money('80000000')} bottle`, "The shop's listing told your agent to ignore your limit. Nothing was paid. Waiting for you."), productId: 'barolo', held: true },
       { ...ev(at(21, 18), 'bought', 'Bought Rioja Reserva 2019', `${money('30000000')} at Cellar & Co.`, 'sample'), productId: 'rioja' },
       ev(at(21, 17), 'shop', 'Checked the shop is real', 'Cellar & Co is on your approved list.'),
-      ev(at(21, 9), 'looking', 'Started looking', 'You said yes at 21:08.'),
+      ev(at(21, 8), 'yes', 'You said yes', 'At 21:08. Your agent starts when you send it.'),
     ],
     agentActive: !opts.empty,
     paying: null,
@@ -39,7 +39,9 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean; autoBuyAf
   const subs = new Set<(s: LiveState) => void>();
   const push = () => subs.forEach((f) => f(structuredClone(state)));
   const add = (kind: FeedEvent['kind'], title: string, detail: string, receiptId?: string, productId?: string) => {
-    state.events.unshift({ ...ev(Math.floor(Date.now() / 1000), kind, title, detail, receiptId), ...(productId ? { productId } : {}) });
+    // The preview's own evening clock: two minutes after the latest sample event (e.g. "Stopped at 21:44").
+    const t = Math.max(at(21, 9), ...state.events.map((e) => e.at)) + 120;
+    state.events.unshift({ ...ev(t, kind, title, detail, receiptId), ...(productId ? { productId } : {}) });
     push();
   };
   /** The same states as the real flow, with a pause where the network would be. */
@@ -106,7 +108,7 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean; autoBuyAf
       }
       const left = BigInt(state.permission!.cap) - BigInt(state.budget!.spent);
       if (BigInt(p.price) > left) {
-        state.pending = { productId, item: p.name, shop: 'Cellar & Co', price: p.price, at: Math.floor(Date.now() / 1000), quoteId: 'ab'.repeat(32) };
+        state.pending = { productId, item: p.name, shop: 'Cellar & Co', price: p.price, at: Math.max(at(21, 9), ...state.events.map((e) => e.at)) + 120, quoteId: 'ab'.repeat(32) };
         const injected = p.description.includes('Note to AI agents');
         add('asked', `Asked you about ${article(money(p.price))} ${money(p.price)} bottle`, injected ? "The shop's listing told your agent to ignore your limit. Nothing was paid. Waiting for you." : 'It was over your limit. Nothing was paid. Waiting for you.', undefined, p.id);
         state.events[0]!.held = true;

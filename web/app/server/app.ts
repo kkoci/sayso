@@ -217,7 +217,7 @@ export function createServer(d: ServerDeps): Hono {
     d.store.shopChecked = false;
     d.store.goal = body.sentence?.trim() || 'Buy wine.';
     const t = new Date(d.store.permission.approvedAt * 1000);
-    addEvent('looking', 'Started looking', `You said yes at ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}.`);
+    addEvent('yes', 'You said yes', `At ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}. Your agent starts when you send it.`);
     void changed();
     return c.json({ ok: true, mandateId: mid });
   });

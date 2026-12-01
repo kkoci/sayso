@@ -29,7 +29,7 @@ async function shot(name: string, path: string, prep?: (p: Page) => Promise<void
 await shot('sayso-1-give-permission', '/?preview=1');
 await shot('sayso-2-agent-at-work', '/live?preview=1');
 await shot('sayso-3-over-limit', '/live?preview=1&pending=1');
-await shot('sayso-4-shop', '/shop?preview=1&empty=1', async (p) => { await p.getByText('Agent pays').waitFor(); });
+await shot('sayso-4-shop', '/shop?preview=1&replay=1', async (p) => { await p.getByText('Paid.').waitFor({ timeout: 15000 }); });
 await shot('sayso-5-receipt-allowed', '/r/sample?preview=1', async (p) => {
   await p.getByText('Yes. It was allowed.').waitFor({ timeout: 20000 });
   await p.getByRole('button', { name: 'Show proof' }).last().click();
@@ -46,12 +46,18 @@ await shot('sayso-7-tamper-price', '/r/sample?preview=1', async (p) => {
   await p.getByRole('menuitem', { name: /Change the price/ }).click();
   await p.getByText('No. This receipt was changed.').waitFor({ timeout: 20000 });
 }, true);
-await shot('sayso-8-split', '/live?preview=1&demo=split&empty=1', async (p) => { await p.getByText('Agent pays').waitFor(); });
+await shot('sayso-8-split', '/live?preview=1&demo=split&replay=1', async (p) => { await p.getByText('Paid.').waitFor({ timeout: 15000 }); });
 await shot('sayso-9-live-empty', '/live?preview=1&empty=1');
 await shot('sayso-10-receipt-allowed-once', '/r/sample-allowed?preview=1', async (p) => {
   await p.getByText('Yes. It was allowed.').waitFor({ timeout: 20000 });
   await p.getByRole('button', { name: 'Show proof' }).nth(3).click();
 }, true);
+
+await shot('sayso-11-stopped', '/live?preview=1', async (p) => {
+  await p.getByRole('button', { name: /Stop my agent/ }).click();
+  await p.getByText(/^Stopped at /).waitFor({ timeout: 10000 });
+});
+await shot('sayso-12-shop-paying', '/shop?preview=1&replay=1', async (p) => { await p.getByText('Your agent is paying…').waitFor({ timeout: 15000 }); });
 
 await browser.close();
 if (errors.length) {

@@ -81,7 +81,7 @@ describe('scripted agent (AGENT_MODE=script)', () => {
     const s = await h.live();
     expect(s.budget!.spent).toBe('30000000');
     expect((await h.paid()).map((t) => t.amount)).toEqual([30_000_000n]);
-    expect(s.events.map((e) => e.kind)).toEqual(['asked', 'bought', 'shop', 'looking', 'looking']);
+    expect(s.events.map((e) => e.kind)).toEqual(['asked', 'bought', 'shop', 'looking', 'yes']);
     // The shop's live status reads these: which bottle, and nothing in flight once it's done.
     expect(s.events.filter((e) => e.productId).map((e) => [e.kind, e.productId])).toEqual([['asked', 'barolo'], ['bought', 'rioja']]);
     expect(s.paying).toBeNull();
