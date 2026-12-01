@@ -6,6 +6,7 @@
 // platform kind. Full verification (TDX quote signature and collateral via Intel PCS/PCCS, RTMR3
 // event-log replay to the compose hash, OS image measurement) is a TODO: use `dstack-verifier`
 // (Dstack-TEE/dstack, `verifier/`, release verifier-v0.6.5) or its wasm build (verifier-wasm-v0.1.0).
+import { Buffer } from 'buffer';
 import { decode } from '@msgpack/msgpack';
 
 export interface ParsedAttestation {

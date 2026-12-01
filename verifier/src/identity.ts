@@ -2,7 +2,7 @@
 // principal_account on-chain, and it shows exactly required_proof.
 import { idSignMessage, mandateId, requiredStatements, validateMandate, type AccountSignatureMap, type Mandate } from '@mandate/receipt';
 import { CheckRunner, type Verdict } from './verdict.js';
-import { networkName } from './chain.js';
+import { networkName } from './network.js';
 
 /** What the cryptographic verification returns: the request the presentation is valid for. */
 export interface VerifiedRequest {

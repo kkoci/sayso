@@ -5,7 +5,8 @@
 //
 // Hash = SHA-256(0x00 block-item kind || signatures || header || payload), serialised by hand here
 // (independently of web-sdk's builder, which the enforcer uses), and compared to the node's hash.
-import { createHash } from 'node:crypto';
+import { Buffer } from 'buffer';
+import { sha256 as nobleSha256 } from '@noble/hashes/sha2.js';
 import { AccountAddress, BlockHash, type AccountTransactionSignature, type ConcordiumGRPCClient } from '@concordium/web-sdk';
 
 export type ChainPayload =
@@ -56,7 +57,7 @@ const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); retu
 const u64 = (n: bigint) => { const b = Buffer.alloc(8); b.writeBigUInt64BE(n); return b; };
 // Copy into a fresh ArrayBuffer (Buffer.slice is a view on a shared pool, not a copy).
 const ab = (u: Uint8Array): ArrayBuffer => new Uint8Array(u).buffer as ArrayBuffer;
-const sha256 = (...parts: Uint8Array[]) => createHash('sha256').update(Buffer.concat(parts)).digest();
+const sha256 = (...parts: Uint8Array[]) => Buffer.from(nobleSha256(Buffer.concat(parts)));
 
 function serializeSignatures(sig: AccountTransactionSignature): Buffer {
   const creds = Object.keys(sig).map(Number).sort((a, b) => a - b);

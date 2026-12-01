@@ -103,6 +103,9 @@ importers:
       '@noble/hashes':
         specifier: ^2.4.0
         version: 2.4.0
+      buffer:
+        specifier: ^6.0.3
+        version: 6.0.3
     devDependencies:
       tsx:
         specifier: ^4.23.15

@@ -9,6 +9,7 @@ import {
   quoteFitsMandate, quoteId, reportData, toHex, validateMandate, validateQuote,
   type SpikeReceipt,
 } from '@mandate/receipt';
+import { Buffer } from 'buffer';
 import { verifyAccountSignature, verifyMessageSignature, type AccountInfo } from '@concordium/web-sdk';
 import type { ChainTx } from './blockitems.js';
 import { parseVersionedAttestation } from './attestation.js';
