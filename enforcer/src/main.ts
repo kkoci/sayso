@@ -3,7 +3,40 @@ import { serve } from '@hono/node-server';
 import { AgentTooOldError, DstackV1 } from './dstack.js';
 import { deriveKeys } from './keys.js';
 import { createApp } from './server.js';
-import { InMemoryLedger, registerPurchaseRoute } from './purchase.js';
+import { grpcClient } from './concordium.js';
+import { InMemoryLedger, grpcPurchaseChain, newPolicy, registerPurchaseRoute, type PolicyState } from './purchase.js';
+import { grpcHistoryChain, recoverHistory } from './recover.js';
+
+/**
+ * Rebuild spending and Stops from the chain before serving purchases, Stop or status. Retries until
+ * it catches up (for example while a SPENDING or CONTROL transaction is still being finalized).
+ */
+async function catchUp(policy: PolicyState) {
+  const spending = process.env.MANDATE_SPENDING;
+  const control = process.env.MANDATE_CONTROL;
+  if (!spending || !control) {
+    policy.sync = { ready: true };
+    console.log(JSON.stringify({ msg: 'no MANDATE_SPENDING/MANDATE_CONTROL: nothing to recover' }));
+    return;
+  }
+  const from = BigInt(process.env.SAYSO_SCAN_FROM_HEIGHT ?? '0');
+  const history = grpcHistoryChain(grpcClient());
+  for (;;) {
+    try {
+      const started = Date.now();
+      const r = await recoverHistory(history, { spending, control }, from);
+      policy.budget.load(r.payments);
+      policy.revocations.load(r.stops);
+      policy.sync = { ready: true };
+      console.log(JSON.stringify({ msg: 'caught up with the chain', payments: r.payments.length, stops: r.stops.length, ms: Date.now() - started }));
+      return;
+    } catch (e) {
+      policy.sync = { ready: false, reason: (e as Error).message };
+      console.error(JSON.stringify({ msg: 'not caught up yet, retrying in 10 s', reason: (e as Error).message }));
+      await new Promise((r) => setTimeout(r, 10_000));
+    }
+  }
+}
 
 async function main() {
   const dstack = new DstackV1();
@@ -20,6 +53,7 @@ async function main() {
   const info = await dstack.info();
   const keys = await deriveKeys(dstack);
   const ledger = new InMemoryLedger();
+  const policy = newPolicy(false);
   const devAttestAny = process.env.ENFORCER_DEV_ATTEST_ANY === '1';
   // The dev /attest switch is for the local simulator only (sdk/simulator app id). Refuse it anywhere else.
   const SIMULATOR_APP_ID = '5bb4ff9a3837357f19dc176407a5709c62eb6c56';
@@ -35,10 +69,11 @@ async function main() {
     ledger,
     devAttestAny,
     token: process.env.ENFORCER_TOKEN,
-    extend: registerPurchaseRoute,
+    extend: (a, deps) => registerPurchaseRoute(a, deps, grpcPurchaseChain(), policy),
   });
   const port = Number(process.env.PORT ?? 8000);
   serve({ fetch: app.fetch, port, hostname: '0.0.0.0' });
+  void catchUp(policy);
   // Public values only.
   console.log(
     JSON.stringify({

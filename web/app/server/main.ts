@@ -86,9 +86,9 @@ const enforcer: EnforcerClient = {
     const b = body as { spend: { public_key: string }; compose_hash: string };
     return { spendKey: b.spend.public_key, composeHash: b.compose_hash };
   },
-  async status(mid) {
-    const { status, body } = await enforcerFetch(`/mandates/${mid}`);
-    if (status !== 200) throw new Error(`status ${status}`);
+  async status(mandate) {
+    const { status, body } = await enforcerFetch('/mandates/status', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mandate }) });
+    if (status !== 200) throw new Error(`status ${status}: ${String(body.error ?? '')}`);
     return { spent: String(body.spent), reserved: String(body.reserved), revoked: body.revoked !== null };
   },
   async revoke(mandate: Mandate, signature) {

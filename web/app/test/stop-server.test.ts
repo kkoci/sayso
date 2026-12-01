@@ -19,7 +19,7 @@ async function setup() {
   const purchase = vi.fn(async () => { throw new Error('must not be called'); });
   const enforcer: EnforcerClient = {
     keys: async () => ({ spendKey: w.receipt.mandate.enforcer.spend_key, composeHash: w.receipt.mandate.enforcer.allowed_code[0]! }),
-    status: async (mid) => ({ spent: String(budget.status(mid).spent), reserved: String(budget.status(mid).reserved), revoked: !!revocations.get(mid) }),
+    status: async (m) => { const mid = mandateId(m); return { spent: String(budget.status(mid).spent), reserved: String(budget.status(mid).reserved), revoked: !!revocations.get(mid) }; },
     revoke: async (m, sig) => {
       const info = await w.payment.accountInfo(m.principal_account, SAMPLE_BLOCKS.payment);
       try {

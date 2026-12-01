@@ -30,7 +30,7 @@ export const PRODUCTS: Product[] = [
 
 export interface EnforcerClient {
   keys(): Promise<{ spendKey: string; composeHash: string }>;
-  status(mandateId: string): Promise<{ spent: string; reserved: string; revoked: boolean }>;
+  status(mandate: Mandate): Promise<{ spent: string; reserved: string; revoked: boolean }>;
   revoke(mandate: Mandate, signature: AccountSignatureMap): Promise<void>;
   purchase(body: unknown): Promise<{ receipt: SpikeReceipt; purchase_id: string }>;
 }
@@ -116,7 +116,7 @@ export function createServer(d: ServerDeps): Hono {
     };
     if (p) {
       try {
-        state.budget = await d.enforcer.status(p.mandateId);
+        state.budget = await d.enforcer.status(p.mandate);
       } catch {
         state.budgetProblem = "Can't reach the payment service right now.";
       }
@@ -140,8 +140,8 @@ export function createServer(d: ServerDeps): Hono {
       identity: d.identity,
       shopAccount: d.config.shopAccount ?? '',
       chainTime: d.chainTime,
-      status: async (mid) => {
-        const s = await d.enforcer.status(mid);
+      status: async () => {
+        const s = await d.enforcer.status(d.store.permission!.mandate);
         return { spent: BigInt(s.spent), reserved: BigInt(s.reserved), revoked: s.revoked };
       },
     });
@@ -280,7 +280,7 @@ export function createServer(d: ServerDeps): Hono {
       // Over the limit: the agent asks the person instead of trying.
       let budget: { spent: string; reserved: string; revoked: boolean } | null = null;
       try {
-        budget = await d.enforcer.status(p.mandateId);
+        budget = await d.enforcer.status(p.mandate);
       } catch {
         budget = null;
       }

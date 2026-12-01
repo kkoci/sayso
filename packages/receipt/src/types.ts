@@ -121,6 +121,11 @@ export interface Receipt {
   agent_card: string;
   attestation: AttestationEvidence;
   attestation_checked_at: Timestamp;
+  /**
+   * Spec v1.2 (2 Dec addition): the principal's signature over approvalMessage(quote_id, amount),
+   * present only when the principal allowed this one purchase over the mandate's limits.
+   */
+  over_limit_approval?: AccountSignatureMap;
 }
 
 /**

@@ -18,16 +18,20 @@ import {
 } from '@concordium/web-sdk';
 import type { Hono } from 'hono';
 import {
-  buildPurchaseRecord, encodePurchaseMemo, idSignMessage, mandateId, purchaseId, quoteFitsMandate, quoteId,
+  approvalMessage, buildPurchaseRecord, encodePurchaseMemo, idSignMessage, mandateId, purchaseId, quoteFitsMandate, quoteId,
   reservationStandinData, txExpiry, validateMandate, validateQuote,
   type Mandate, type Quote, type SpikeReceipt,
 } from '@mandate/receipt';
-import { Budget, BudgetError, Revocations } from './policy.js';
+import { Budget, BudgetError, Revocations, signedByPrincipal, windowOf } from './policy.js';
+import { stopRecordData } from './recover.js';
 import { Broadcaster, buildPayment, buildRegisterData, grpcClient, nextNonce, type BuiltTx } from './concordium.js';
 import { attestPurchase, bearerOk, type AppDeps, type PurchaseLedger } from './server.js';
 
-/** Hard cap per purchase, whatever the mandate says (testnet demo: 50 CCD; run 1 was 1 CCD). */
-export const MAX_MICRO_CCD = 50_000_000n;
+/**
+ * Hard cap per purchase, whatever the mandate or an over-limit approval says (testnet demo: 100 CCD,
+ * so an approved 80 CCD bottle fits; run 1 was 1 CCD).
+ */
+export const MAX_MICRO_CCD = 100_000_000n;
 export const ENCLAVE_KEY_INDEX = 1;
 
 export class InMemoryLedger implements PurchaseLedger {
@@ -112,6 +116,12 @@ export interface PurchaseResult {
 export interface PolicyState {
   budget: Budget;
   revocations: Revocations;
+  /** False until recovery from the chain has caught up (recover.ts). Purchases, Stop and status wait for it. */
+  sync: { ready: boolean; reason?: string };
+}
+
+export function newPolicy(ready = true): PolicyState {
+  return { budget: new Budget(), revocations: new Revocations(), sync: { ready } };
 }
 
 export interface PurchaseBody {
@@ -122,6 +132,8 @@ export interface PurchaseBody {
   mandateSignature?: AccountTransactionSignature;
   /** The principal's identity proof (presentation JSON), carried into the receipt (verifier check 2). */
   identityProof?: unknown;
+  /** "Allow this once": the principal's signature over approvalMessage(quote_id, amount). */
+  overLimitApproval?: AccountTransactionSignature;
 }
 
 export async function runPurchase(
@@ -156,9 +168,16 @@ export async function runPurchase(
   if (d.revocations.get(mid)) throw new PurchaseError(403, 'mandate revoked: the principal stopped this permission');
   // Expiry is checked against chain time, not the host clock.
   const t = await chain.chainTime();
-  const used = d.budget.status(mid);
+  const w = windowOf(mandate);
+  const used = d.budget.status(mid, w);
   const problems = quoteFitsMandate(mandate, mid, quote, { at: t, spentAndReserved: used.spent + used.reserved });
-  if (problems.length) throw new PurchaseError(422, `quote does not fit mandate: ${problems.map((p) => `${p.field}: ${p.reason}`).join('; ')}`);
+  // Only the limits ("amount": per-item cap, mandate cap) can be waived, and only by the principal.
+  const overLimit = problems.filter((p) => p.field === 'amount');
+  const other = problems.filter((p) => p.field !== 'amount');
+  if (other.length) throw new PurchaseError(422, `quote does not fit mandate: ${other.map((p) => `${p.field}: ${p.reason}`).join('; ')}`);
+  if (overLimit.length && !body.overLimitApproval) {
+    throw new PurchaseError(422, `quote does not fit mandate: ${overLimit.map((p) => `${p.field}: ${p.reason}`).join('; ')}`);
+  }
 
   const qid = quoteId(quote);
   const shopInfo = await chain.accountInfo(quote.merchant);
@@ -168,6 +187,18 @@ export async function runPurchase(
 
   const record = buildPurchaseRecord(mandate, mid, quote, qid);
   const pid = purchaseId(record);
+  // A purchase is paid once: a replayed quote, or a replayed over-limit approval, stops here.
+  if (d.budget.hasPaid(pid)) throw new PurchaseError(409, 'this purchase was already paid (purchase_id seen before)');
+
+  // "Allow this once": the principal's signature over this exact quote id and amount.
+  let approved = false;
+  if (overLimit.length && body.overLimitApproval) {
+    const principalInfo = await chain.accountInfo(mandate.principal_account);
+    if (!(await signedByPrincipal(approvalMessage(qid, quote.amount), body.overLimitApproval, principalInfo))) {
+      throw new PurchaseError(403, 'over-limit approval is not the principal\'s signature for this quote and amount');
+    }
+    approved = true;
+  }
 
   // One payment in flight per spending account: refuse unless every SPENDING tx is finalized.
   const spendNonce = await chain.nextNonce(cfg.spending);
@@ -213,7 +244,7 @@ export async function runPurchase(
   // finalization; only then send the payment.
   const amount = BigInt(quote.amount);
   try {
-    d.budget.reserve(mid, amount, BigInt(mandate.cap));
+    d.budget.reserve(mid, w, amount, BigInt(mandate.cap), approved);
   } catch (e) {
     if (e instanceof BudgetError) throw new PurchaseError(422, e.message);
     throw e;
@@ -242,7 +273,7 @@ export async function runPurchase(
     if (!paymentSent) d.budget.release(mid, amount);
     throw e;
   }
-  d.budget.settle(mid, amount);
+  d.budget.settle(mid, pid, amount);
 
   const att = await attestPurchase(d, pid, payment.hash);
 
@@ -259,6 +290,7 @@ export async function runPurchase(
     agent_card: '',
     attestation: { quote: att.attestation, event_log: '', collateral: '', report_data: att.report_data, spend_key: d.keys.spend.publicKeyHex },
     attestation_checked_at: att.attested_at,
+    ...(approved ? { over_limit_approval: body.overLimitApproval as SpikeReceipt['quote_signature'] } : {}),
   };
   return {
     ...result,
@@ -281,22 +313,32 @@ async function sendAndCheck(chain: PurchaseChain, tx: BuiltTx, what: string) {
  */
 export function registerPurchaseRoute(
   app: Hono, d: AppDeps, chain: PurchaseChain = grpcPurchaseChain(),
-  policy: PolicyState = { budget: new Budget(), revocations: new Revocations() },
+  policy: PolicyState = newPolicy(),
 ) {
   let inFlight = false;
+  const notReady = () => ({ error: `catching up with the chain: ${policy.sync.reason ?? 'not ready yet'}` });
 
-  // Budget and revocation status of a mandate. Public: a shop asks this before selling.
-  app.get('/mandates/:id', (c) => {
-    const id = c.req.param('id');
-    if (!/^[0-9a-f]{64}$/.test(id)) return c.json({ error: 'expected a mandate_id' }, 400);
-    const { spent, reserved } = policy.budget.status(id);
+  // Budget and Stop status of a mandate. Public: a shop asks this before selling. The mandate (not
+  // just its id) is needed, because payments recovered from the chain are counted by its window.
+  app.post('/mandates/status', async (c) => {
+    if (!policy.sync.ready) return c.json(notReady(), 503);
+    const body = (await c.req.json().catch(() => null)) as { mandate?: Mandate } | null;
+    try {
+      validateMandate(body?.mandate);
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 400);
+    }
+    const m = body!.mandate as Mandate;
+    const id = mandateId(m);
+    const { spent, reserved } = policy.budget.status(id, windowOf(m));
     const rev = policy.revocations.get(id);
-    return c.json({ mandate_id: id, spent: String(spent), reserved: String(reserved), revoked: rev ? { at: rev.at } : null });
+    return c.json({ mandate_id: id, spent: String(spent), reserved: String(reserved), revoked: rev ? { at: rev.at, tx: rev.tx ?? null } : null });
   });
 
   // Stop: the principal's wallet signature over revokeMessage(mandate_id). No bearer token: the
   // signature is the authority, and repeating it is harmless.
   app.post('/revoke', async (c) => {
+    if (!policy.sync.ready) return c.json(notReady(), 503);
     const body = (await c.req.json().catch(() => null)) as { mandate?: Mandate; signature?: AccountTransactionSignature } | null;
     try {
       validateMandate(body?.mandate);
@@ -308,8 +350,28 @@ export function registerPurchaseRoute(
     const mid = mandateId(m);
     try {
       const info = await chain.accountInfo(m.principal_account);
+      const already = policy.revocations.get(mid);
       const r = await policy.revocations.revoke(mid, m.principal_account, body.signature, info, await chain.chainTime());
-      return c.json({ revoked: true, mandate_id: mid, at: r.at });
+      // Record it on chain from CONTROL, so a restart can't undo it (recover.ts reads it back).
+      let recorded: string | null = r.tx ?? null;
+      if (!already && chain.broadcaster.isEnabled) try {
+        const control = process.env.MANDATE_CONTROL ?? '';
+        const nonce = await chain.nextNonce(control);
+        const tx = await buildRegisterData({
+          sender: control, data: stopRecordData(mid, body.signature), nonce: nonce.nonce, expiry: r.at + 120,
+          signer: d.keys.control.accountSignerInternal(ENCLAVE_KEY_INDEX),
+        });
+        await chain.broadcaster.send(tx);
+        const fin = await chain.broadcaster.waitFinalized(tx.hash);
+        if (fin.outcome === 'success') {
+          recorded = tx.hash;
+          policy.revocations.setTx(mid, tx.hash);
+        }
+      } catch (e) {
+        // Stopped in memory already; only the on-chain record failed. Say so, don't hide it.
+        console.error(`stop for ${mid} not recorded on chain: ${(e as Error).message}`);
+      }
+      return c.json({ revoked: true, mandate_id: mid, at: r.at, recorded_on_chain: recorded });
     } catch (e) {
       if (e instanceof BudgetError) return c.json({ error: e.message }, 403);
       return c.json({ error: (e as Error).message }, 502);
@@ -320,6 +382,7 @@ export function registerPurchaseRoute(
     if (!bearerOk(c.req.header('authorization'), d.token)) return c.json({ error: 'unauthorised' }, 401);
     const cfg = { spending: process.env.MANDATE_SPENDING ?? '', control: process.env.MANDATE_CONTROL ?? '', shop: process.env.MANDATE_SHOP ?? '' };
     if (!cfg.spending || !cfg.control || !cfg.shop) return c.json({ error: 'MANDATE_SPENDING, MANDATE_CONTROL and MANDATE_SHOP must be set' }, 500);
+    if (!policy.sync.ready) return c.json(notReady(), 503);
     if (inFlight) return c.json({ error: 'a purchase is already in flight' }, 409);
     inFlight = true;
     try {

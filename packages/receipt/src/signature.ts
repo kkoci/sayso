@@ -42,3 +42,15 @@ export function revokeMessage(mandateIdHex: string): string {
   assertHex(mandateIdHex, 'mandate_id', 32);
   return `Sayso: stop permission ${mandateIdHex}`;
 }
+
+/**
+ * What the principal signs to allow one purchase over the limit ("Allow this once"). Bound to the
+ * exact quote (quote_id already commits to the mandate, shop, item and amount) and, spelled out so
+ * the wallet shows it, the amount in the token's smallest unit. Usable once: the purchase it allows
+ * has one purchase_id, and a purchase_id is paid once.
+ */
+export function approvalMessage(quoteIdHex: string, amount: string): string {
+  assertHex(quoteIdHex, 'quote_id', 32);
+  if (!/^(?:0|[1-9][0-9]*)$/.test(amount)) throw new Error('amount: expected a decimal string');
+  return `Sayso: allow once, quote ${quoteIdHex}, amount ${amount}`;
+}

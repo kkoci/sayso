@@ -6,11 +6,13 @@ import {
   AccountAddress, AccountTransactionV0, buildBasicAccountSigner, signMessage, verifyAccountSignature,
   type AccountInfo,
 } from '@concordium/web-sdk';
-import { decodePurchaseMemo, hexToBytes, mandateId, quoteId, reportData, revokeMessage, toHex, type Mandate, type Quote } from '@mandate/receipt';
+import { approvalMessage, decodePurchaseMemo, hexToBytes, mandateId, quoteId, reportData, revokeMessage, toHex, type Mandate, type Quote } from '@mandate/receipt';
 import { AgentTooOldError, DstackV1, type DstackTransport } from '../src/dstack.js';
 import { CONTROL_DOMAIN, KeySelfCheckError, SPEND_DOMAIN, deriveKeys } from '../src/keys.js';
 import { createApp } from '../src/server.js';
-import { InMemoryLedger, registerPurchaseRoute, type PurchaseChain } from '../src/purchase.js';
+import { InMemoryLedger, newPolicy, registerPurchaseRoute, type PolicyState, type PurchaseChain } from '../src/purchase.js';
+import { recoverHistory, type HistoryChain, type SentTx } from '../src/recover.js';
+import type { BuiltTx } from '../src/concordium.js';
 
 const SEEDS: Record<string, string> = {
   [SPEND_DOMAIN]: '11'.repeat(32),
@@ -69,7 +71,7 @@ function fakeAccountInfo(address: string, keys: Record<number, string>, threshol
   } as unknown as AccountInfo;
 }
 
-async function setup(chainOver: Partial<PurchaseChain> = {}) {
+async function setup(chainOver: Partial<PurchaseChain> = {}, policy: PolicyState = newPolicy()) {
   const transport = fakeTransport();
   const dstack = new DstackV1(transport);
   const keys = await deriveKeys(dstack);
@@ -84,7 +86,7 @@ async function setup(chainOver: Partial<PurchaseChain> = {}) {
     ...chainOver,
   };
   const deps = { dstack, keys, info: await dstack.info(), version: await dstack.version(), ledger, token: TOKEN };
-  const app = createApp({ ...deps, extend: (a, d) => registerPurchaseRoute(a, d, chain) });
+  const app = createApp({ ...deps, extend: (a, d) => registerPurchaseRoute(a, d, chain, policy) });
   return { app, keys, ledger, transport, deps };
 }
 
@@ -105,6 +107,53 @@ function fixtures(spendKey: string) {
 
 async function signQuote(q: Quote) {
   return signMessage(AccountAddress.fromBase58(ACCOUNTS.shop), hexToBytes(quoteId(q)), buildBasicAccountSigner(SHOP_KEY));
+}
+
+/** An in-memory chain: one block per transaction, nonces per sender, readable as history. */
+class FakeLedger {
+  private height = 1000n;
+  private readonly blocks: { height: bigint; time: number; sender: string; tx: SentTx }[] = [];
+  private readonly nonces = new Map<string, bigint>();
+
+  add(built: BuiltTx) {
+    const f = built.finalized as unknown as {
+      header: { sender: Parameters<typeof AccountAddress.toBase58>[0]; nonce: { value: bigint } };
+      payload: { type: number; amount?: { microCcdAmount: bigint }; toAddress?: Parameters<typeof AccountAddress.toBase58>[0]; memo?: { data: ArrayBuffer }; data?: { data: ArrayBuffer } };
+    };
+    const sender = AccountAddress.toBase58(f.header.sender);
+    const expected = this.nonces.get(sender) ?? 1n;
+    if (f.header.nonce.value !== expected) throw new Error(`nonce ${f.header.nonce.value}, expected ${expected}`);
+    this.nonces.set(sender, expected + 1n);
+    const hex = (b: ArrayBuffer) => Buffer.from(b).toString('hex');
+    const time = Math.floor(Date.now() / 1000);
+    const p = f.payload;
+    const tx: SentTx = p.type === 22
+      ? { hash: built.hash, time, success: true, kind: 'transferWithMemo', amount: p.amount!.microCcdAmount, to: AccountAddress.toBase58(p.toAddress!), dataHex: hex(p.memo!.data) }
+      : p.type === 21
+        ? { hash: built.hash, time, success: true, kind: 'registerData', dataHex: hex(p.data!.data) }
+        : { hash: built.hash, time, success: true, kind: 'other' };
+    this.blocks.push({ height: ++this.height, time, sender, tx });
+  }
+
+  purchaseChain(): Partial<PurchaseChain> {
+    return {
+      nextNonce: async (a) => ({ nonce: this.nonces.get(a) ?? 1n, allFinal: true }),
+      broadcaster: {
+        isEnabled: true,
+        send: async (tx) => { await new Promise((r) => setTimeout(r, 5)); this.add(tx); return tx.hash; },
+        waitFinalized: async (h) => ({ block: this.blocks.find((b) => b.tx.hash === h)!.height.toString(16).padStart(64, '0'), outcome: 'success' as const }),
+      },
+    };
+  }
+
+  history(): HistoryChain {
+    return {
+      lastFinalHeight: async () => this.height,
+      nonceAt: async (a, h) => 1n + BigInt(this.blocks.filter((b) => b.sender === a && b.height <= h).length),
+      sentAt: async (a, h) => this.blocks.filter((b) => b.sender === a && b.height === h).map((b) => b.tx),
+      allFinal: async () => true,
+    };
+  }
 }
 
 describe('dstack v1 client', () => {
@@ -249,20 +298,27 @@ describe('budget and Stop (enforcer stand-in for the contract)', () => {
     process.env.MANDATE_CONTROL = ACCOUNTS.control;
     process.env.MANDATE_SHOP = ACCOUNTS.shop;
   };
-  /** A chain where broadcasting "works": every tx finalizes, in its own block. */
-  async function liveSetup() {
+  /** A chain where broadcasting "works": every tx finalizes in its own block, and history can be read back. */
+  async function liveSetup(ledger = new FakeLedger(), policy: PolicyState = newPolicy()) {
     const shopPub = await pub(SHOP_KEY);
     const principalPub = await pub(PRINCIPAL_KEY);
-    let n = 0;
-    return setup({
+    const s = await setup({
       accountInfo: async (a) => fakeAccountInfo(a, { 0: a === ACCOUNTS.principal ? principalPub : shopPub }),
-      broadcaster: {
-        isEnabled: true,
-        send: async (tx) => { await new Promise((r) => setTimeout(r, 5)); return tx.hash; },
-        waitFinalized: async () => { await new Promise((r) => setTimeout(r, 5)); return { block: (++n).toString(16).padStart(64, '0'), outcome: 'success' as const }; },
-      },
-    });
+      ...ledger.purchaseChain(),
+    }, policy);
+    return { ...s, ledger, policy };
   }
+  /** "Restart": a fresh enforcer that rebuilds its state from the same chain. */
+  async function restart(ledger: FakeLedger) {
+    const policy = newPolicy(false);
+    const r = await recoverHistory(ledger.history(), { spending: ACCOUNTS.spending, control: ACCOUNTS.control });
+    policy.budget.load(r.payments);
+    policy.revocations.load(r.stops);
+    policy.sync = { ready: true };
+    return liveSetup(ledger, policy);
+  }
+  const statusOf = async (app: Awaited<ReturnType<typeof setup>>['app'], mandate: Mandate) =>
+    (await (await app.request('/mandates/status', { method: 'POST', body: JSON.stringify({ mandate }) })).json()) as { spent: string; reserved: string; revoked: { at: number; tx: string | null } | null };
   const buy = async (app: Awaited<ReturnType<typeof setup>>['app'], mandate: Mandate, q: Quote) =>
     app.request('/spike/purchase', {
       method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ mandate, quote: q, quoteSignature: await signQuote(q) }),
@@ -279,7 +335,7 @@ describe('budget and Stop (enforcer stand-in for the contract)', () => {
     const r2 = await buy(app, mandate, q2);
     expect(r2.status).toBe(422);
     expect(await r2.text()).toMatch(/over the mandate cap/);
-    const st = (await (await app.request(`/mandates/${mandateId(mandate)}`)).json()) as { spent: string; reserved: string };
+    const st = await statusOf(app, mandate);
     expect(st).toMatchObject({ spent: '40000000', reserved: '0' });
   });
 
@@ -293,7 +349,7 @@ describe('budget and Stop (enforcer stand-in for the contract)', () => {
     const codes = [a.status, b.status].sort();
     expect(codes[0]).toBe(200);
     expect([409, 422]).toContain(codes[1]);
-    const st = (await (await app.request(`/mandates/${mandateId(mandate)}`)).json()) as { spent: string };
+    const st = await statusOf(app, mandate);
     expect(st.spent).toBe('40000000');
   });
 
@@ -308,17 +364,166 @@ describe('budget and Stop (enforcer stand-in for the contract)', () => {
 
     const bad = await app.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate, signature: await sign('77'.repeat(32)) }) });
     expect(bad.status).toBe(403);
-    const before = (await (await app.request(`/mandates/${mid}`)).json()) as { revoked: unknown };
+    const before = await statusOf(app, mandate);
     expect(before.revoked).toBeNull();
 
     const ok = await app.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate, signature: await sign(PRINCIPAL_KEY) }) });
     expect(ok.status, await ok.clone().text()).toBe(200);
-    const after = (await (await app.request(`/mandates/${mid}`)).json()) as { revoked: { at: number } | null };
+    const after = await statusOf(app, mandate);
     expect(after.revoked?.at).toBeTypeOf('number');
 
     const r = await buy(app, mandate, q);
     expect(r.status).toBe(403);
     expect(await r.text()).toMatch(/revoked/);
+  });
+
+  it('restart mid-mandate keeps the total', async () => {
+    env();
+    const a = await liveSetup();
+    const { mandate, quote } = fixtures(a.keys.spend.publicKeyHex);
+    const r1 = await buy(a.app, mandate, { ...quote, amount: '30000000', quote_nonce: '11'.repeat(16) });
+    expect(r1.status, await r1.clone().text()).toBe(200);
+
+    const b = await restart(a.ledger);
+    expect((await statusOf(b.app, mandate)).spent).toBe('30000000');
+    expect((await buy(b.app, mandate, { ...quote, amount: '30000000', quote_nonce: '12'.repeat(16) })).status).toBe(422);
+    expect((await buy(b.app, mandate, { ...quote, amount: '20000000', quote_nonce: '13'.repeat(16) })).status).toBe(200);
+    expect((await statusOf(b.app, mandate)).spent).toBe('50000000');
+  });
+
+  it('restart after Stop stays stopped (CONTROL recorded it on chain)', async () => {
+    env();
+    const a = await liveSetup();
+    const { mandate, quote } = fixtures(a.keys.spend.publicKeyHex);
+    const mid = mandateId(mandate);
+    const sig = await signMessage(AccountAddress.fromBase58(ACCOUNTS.principal), revokeMessage(mid), buildBasicAccountSigner(PRINCIPAL_KEY));
+    const stop = await a.app.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate, signature: sig }) });
+    const body = (await stop.json()) as { recorded_on_chain: string | null };
+    expect(stop.status).toBe(200);
+    expect(body.recorded_on_chain).toMatch(/^[0-9a-f]{64}$/);
+
+    const b = await restart(a.ledger);
+    expect((await statusOf(b.app, mandate)).revoked).toMatchObject({ tx: body.recorded_on_chain });
+    const r = await buy(b.app, mandate, quote);
+    expect(r.status).toBe(403);
+    expect(await r.text()).toMatch(/revoked/);
+  });
+
+  it('40 + 40 on 50 still lets exactly one through after a restart, and a 40 bought before the restart still counts', async () => {
+    env();
+    const a = await liveSetup();
+    const { mandate, quote } = fixtures(a.keys.spend.publicKeyHex);
+    const b = await restart(a.ledger);
+    const [x, y] = await Promise.all([
+      buy(b.app, mandate, { ...quote, amount: '40000000', quote_nonce: '21'.repeat(16) }),
+      buy(b.app, mandate, { ...quote, amount: '40000000', quote_nonce: '22'.repeat(16) }),
+    ]);
+    expect([x.status, y.status].sort()[0]).toBe(200);
+    expect([409, 422]).toContain([x.status, y.status].sort()[1]);
+
+    const c = await restart(a.ledger);
+    expect((await statusOf(c.app, mandate)).spent).toBe('40000000');
+    expect((await buy(c.app, mandate, { ...quote, amount: '40000000', quote_nonce: '23'.repeat(16) })).status).toBe(422);
+  });
+
+  it('refuses to serve until it has caught up with the chain', async () => {
+    env();
+    const a = await liveSetup(new FakeLedger(), newPolicy(false));
+    const { mandate, quote } = fixtures(a.keys.spend.publicKeyHex);
+    expect((await buy(a.app, mandate, quote)).status).toBe(503);
+    expect((await a.app.request('/mandates/status', { method: 'POST', body: JSON.stringify({ mandate }) })).status).toBe(503);
+    expect((await a.app.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate, signature: {} }) })).status).toBe(503);
+  });
+
+  it('a purchase is paid once, also after a restart (replayed quote)', async () => {
+    env();
+    const a = await liveSetup();
+    const { mandate, quote } = fixtures(a.keys.spend.publicKeyHex);
+    expect((await buy(a.app, mandate, quote)).status).toBe(200);
+    const again = await buy(a.app, mandate, quote);
+    expect(again.status).toBe(409);
+    expect(await again.text()).toMatch(/already paid/);
+    const b = await restart(a.ledger);
+    expect((await buy(b.app, mandate, quote)).status).toBe(409);
+  });
+
+  describe('Allow this once (over-limit approval by the principal)', () => {
+    const approve = (qid: string, amount: string, seed = PRINCIPAL_KEY) =>
+      signMessage(AccountAddress.fromBase58(ACCOUNTS.principal), approvalMessage(qid, amount), buildBasicAccountSigner(seed));
+    const buyWith = async (app: Awaited<ReturnType<typeof setup>>['app'], mandate: Mandate, q: Quote, overLimitApproval: unknown) =>
+      app.request('/spike/purchase', {
+        method: 'POST', headers: { authorization: `Bearer ${TOKEN}` },
+        body: JSON.stringify({ mandate, quote: q, quoteSignature: await signQuote(q), overLimitApproval }),
+      });
+    const setupOver = async () => {
+      env();
+      const a = await liveSetup();
+      const { mandate, quote } = fixtures(a.keys.spend.publicKeyHex);
+      const barolo: Quote = { ...quote, item: 'Barolo Riserva 2016', amount: '80000000', quote_nonce: '80'.repeat(16) };
+      return { ...a, mandate, barolo };
+    };
+
+    it('without an approval, over the limit is refused', async () => {
+      const { app, mandate, barolo } = await setupOver();
+      const r = await buy(app, mandate, barolo);
+      expect(r.status).toBe(422);
+      expect(await r.text()).toMatch(/cap/);
+    });
+
+    it('with the principal approving this quote and amount, it goes through and the receipt carries the approval', async () => {
+      const { app, mandate, barolo } = await setupOver();
+      const sig = await approve(quoteId(barolo), barolo.amount);
+      const r = await buyWith(app, mandate, barolo, sig);
+      const body = (await r.json()) as { receipt: { over_limit_approval?: unknown } };
+      expect(r.status, JSON.stringify(body)).toBe(200);
+      expect(body.receipt.over_limit_approval).toEqual(sig);
+      expect((await statusOf(app, mandate)).spent).toBe('80000000');
+    });
+
+    it('an approval for another quote fails', async () => {
+      const { app, mandate, barolo } = await setupOver();
+      const other = { ...barolo, quote_nonce: '81'.repeat(16) };
+      const r = await buyWith(app, mandate, barolo, await approve(quoteId(other), other.amount));
+      expect(r.status).toBe(403);
+    });
+
+    it('replaying an approval fails', async () => {
+      const { app, mandate, barolo } = await setupOver();
+      const sig = await approve(quoteId(barolo), barolo.amount);
+      expect((await buyWith(app, mandate, barolo, sig)).status).toBe(200);
+      const again = await buyWith(app, mandate, barolo, sig);
+      expect(again.status).toBe(409);
+    });
+
+    it('a changed amount fails', async () => {
+      const { app, mandate, barolo } = await setupOver();
+      const sig = await approve(quoteId(barolo), barolo.amount);
+      const pricier = { ...barolo, amount: '90000000' };
+      expect((await buyWith(app, mandate, pricier, sig)).status).toBe(403);
+      // And an approval naming a different amount for the right quote.
+      expect((await buyWith(app, mandate, barolo, await approve(quoteId(barolo), '90000000'))).status).toBe(403);
+    });
+
+    it('someone other than the principal cannot approve', async () => {
+      const { app, mandate, barolo } = await setupOver();
+      expect((await buyWith(app, mandate, barolo, await approve(quoteId(barolo), barolo.amount, '77'.repeat(32)))).status).toBe(403);
+    });
+
+    it('an approval after Stop fails', async () => {
+      const { app, mandate, barolo } = await setupOver();
+      const mid = mandateId(mandate);
+      const stopSig = await signMessage(AccountAddress.fromBase58(ACCOUNTS.principal), revokeMessage(mid), buildBasicAccountSigner(PRINCIPAL_KEY));
+      expect((await app.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate, signature: stopSig }) })).status).toBe(200);
+      const r = await buyWith(app, mandate, barolo, await approve(quoteId(barolo), barolo.amount));
+      expect(r.status).toBe(403);
+      expect(await r.text()).toMatch(/revoked/);
+    });
+
+    it('an approval cannot lift the hard cap (100 CCD)', async () => {
+      const { app, mandate, barolo } = await setupOver();
+      const huge = { ...barolo, amount: '100000001' };
+      expect((await buyWith(app, mandate, huge, await approve(quoteId(huge), huge.amount))).status).toBe(422);
+    });
   });
 
   it('carries the mandate signature and identity proof into the receipt', async () => {
