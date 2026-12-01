@@ -1,0 +1,117 @@
+// DEMO_PREVIEW: the app with sample data and no server, for screenshots and design review.
+// Turned on with ?preview=1; a ribbon says so on every screen. Nothing here touches a wallet,
+// the enforcer or the chain. The receipt check still runs the real verifier code, on the sample
+// receipt and its in-memory chain (verifier/src/sample.ts).
+import type { SpikeReceipt } from '@mandate/receipt';
+import type { Api, BuyResult } from './api.js';
+import { article, money } from './money.js';
+import type { CheckoutView, FeedEvent, LiveState, Product } from './types.js';
+
+const PRODUCTS: Product[] = [
+  { id: 'rioja', name: 'Rioja Reserva 2019', category: 'wine', price: '30000000' },
+  { id: 'cotes', name: 'Côtes du Rhône 2021', category: 'wine', price: '18000000' },
+  { id: 'barolo', name: 'Barolo Riserva 2016', category: 'wine', price: '80000000' },
+];
+
+const DAY = Date.parse('2026-12-08T00:00:00Z') / 1000;
+const at = (h: number, m: number) => DAY + h * 3600 + m * 60 + new Date(DAY * 1000).getTimezoneOffset() * 60;
+
+export function previewApi(opts: { pending?: boolean; empty?: boolean } = {}): Api {
+  let n = 0;
+  const ev = (time: number, kind: FeedEvent['kind'], title: string, detail: string, receiptId?: string): FeedEvent =>
+    ({ id: `p${n++}`, at: time, kind, title, detail, receiptId });
+  const state: LiveState = {
+    permission: { mandateId: '00'.repeat(32), category: 'wine', cap: '50000000', expiry: '2026-12-08T23:59:59Z', principal: '', approvedAt: at(21, 8) },
+    budget: { spent: opts.empty ? '0' : '30000000', reserved: '0', revoked: false },
+    events: opts.empty ? [ev(at(21, 9), 'looking', 'Started looking', 'You said yes at 21:08.')] : [
+      ev(at(21, 42), 'asked', `Asked you about an ${money('80000000')} bottle`, 'Over your limit. Waiting for you.'),
+      ev(at(21, 18), 'bought', 'Bought Rioja Reserva 2019', `${money('30000000')} at Cellar & Co.`, 'sample'),
+      ev(at(21, 17), 'shop', 'Checked the shop is real', 'Cellar & Co is on your approved list.'),
+      ev(at(21, 9), 'looking', 'Started looking', 'You said yes at 21:08.'),
+    ],
+    pending: opts.pending ? { productId: 'barolo', item: 'Barolo Riserva 2016', shop: 'Cellar & Co', price: '80000000', at: at(21, 42) } : null,
+  };
+  const subs = new Set<(s: LiveState) => void>();
+  const push = () => subs.forEach((f) => f(structuredClone(state)));
+  const add = (kind: FeedEvent['kind'], title: string, detail: string, receiptId?: string) => {
+    state.events.unshift(ev(Math.floor(Date.now() / 1000), kind, title, detail, receiptId));
+    push();
+  };
+  const sample = import('@mandate/verifier/sample').then((m) => m.sampleWorld());
+
+  const view = (product: Product, as: 'unknown' | 'agent'): CheckoutView => {
+    if (as === 'unknown') return { who: 'unknown', ok: false, refusal: 'We only sell wine to agents a verified adult has approved.', lines: [], product };
+    if (state.budget!.revoked) {
+      return { who: 'agent', ok: false, refusal: 'The person behind this agent has stopped it.', product, lines: [
+        { key: 'adult', ok: true, text: 'A real adult is behind it', detail: 'sample' },
+        { key: 'allowed', ok: false, text: 'Not within what they allowed', detail: 'stopped' },
+      ] };
+    }
+    const left = BigInt(state.permission!.cap) - BigInt(state.budget!.spent);
+    const fits = BigInt(product.price) <= left;
+    return {
+      who: 'agent', ok: fits, refusal: fits ? undefined : 'This is over what the person allowed.', product,
+      lines: [
+        { key: 'adult', ok: true, text: 'A real adult is behind it', detail: 'sample' },
+        { key: 'allowed', ok: fits, text: fits ? 'Within what they allowed' : 'Not within what they allowed', detail: 'sample' },
+        ...(fits ? [{ key: 'name' as const, ok: true, text: 'Name: hidden', detail: 'sample' }] : []),
+      ],
+    };
+  };
+
+  return {
+    preview: true,
+    async config() {
+      return {
+        shopName: 'Cellar & Co', shopAccount: null, spendingAccount: null, controlAccount: null, network: '', agent: '',
+        enforcer: null, problems: [], shopKeyLoaded: false, preview: true,
+      };
+    },
+    async submitPermission() {
+      return { mandateId: '00'.repeat(32) };
+    },
+    subscribe(cb, onProblem) {
+      subs.add(cb);
+      onProblem(null);
+      cb(structuredClone(state));
+      return () => subs.delete(cb);
+    },
+    async stop() {
+      await new Promise((r) => setTimeout(r, 400));
+      state.budget!.revoked = true;
+      state.pending = null;
+      add('stopped', 'You stopped your agent', 'It can’t buy anything now.');
+    },
+    products: async () => PRODUCTS,
+    checkout: async (productId, as) => view(PRODUCTS.find((p) => p.id === productId)!, as),
+    async buy(productId): Promise<BuyResult> {
+      const p = PRODUCTS.find((x) => x.id === productId)!;
+      if (state.budget!.revoked) {
+        add('blocked', `Tried to buy ${p.name}`, 'Blocked. You stopped your agent, so Cellar & Co said no.');
+        return { status: 'refused' };
+      }
+      const left = BigInt(state.permission!.cap) - BigInt(state.budget!.spent);
+      if (BigInt(p.price) > left) {
+        state.pending = { productId, item: p.name, shop: 'Cellar & Co', price: p.price, at: Math.floor(Date.now() / 1000) };
+        add('asked', `Asked you about ${article(money(p.price))} ${money(p.price)} bottle`, 'Over your limit. Waiting for you.');
+        return { status: 'needs_you' };
+      }
+      state.budget!.spent = (BigInt(state.budget!.spent) + BigInt(p.price)).toString();
+      add('bought', `Bought ${p.name}`, `${money(p.price)} at Cellar & Co.`, 'sample');
+      return { status: 'bought', receiptId: 'sample' };
+    },
+    async decline() {
+      const p = state.pending;
+      state.pending = null;
+      if (p) add('declined', `You said no to ${p.item}`, 'Your agent will not buy it.');
+    },
+    async receipt(): Promise<SpikeReceipt> {
+      return structuredClone((await sample).receipt);
+    },
+    async chains() {
+      const w = await sample;
+      return { payment: w.payment, identity: w.identity, label: 'sample chain (preview)' };
+    },
+    async reset() {},
+  };
+}

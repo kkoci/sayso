@@ -17,7 +17,7 @@ import {
 import { checkIdentity, type IdentityChain } from '@mandate/verifier/identity';
 import { requireMandate, type GateResult } from '@mandate/verifier/merchant';
 import type { PresentationVerifier } from '@mandate/verifier/chains';
-import { money } from '../src/lib/money.js';
+import { article, money } from '../src/lib/money.js';
 import type {
   AppConfig, CheckoutView, Escalation, FeedEvent, FeedKind, GateLineView, LiveState, Permission, Product,
 } from '../src/lib/types.js';
@@ -288,7 +288,7 @@ export function createServer(d: ServerDeps): Hono {
         const left = BigInt(p.mandate.cap) - BigInt(budget.spent) - BigInt(budget.reserved);
         if (BigInt(product.price) > left || BigInt(product.price) > BigInt(p.mandate.per_item_cap)) {
           d.store.pending = { productId: product.id, item: product.name, shop: shopName, price: product.price, at: now() };
-          addEvent('asked', `Asked you about a ${money(product.price)} bottle`, 'Over your limit. Waiting for you.');
+          addEvent('asked', `Asked you about ${article(money(product.price))} ${money(product.price)} bottle`, 'Over your limit. Waiting for you.');
           return c.json({ status: 'needs_you' });
         }
       }

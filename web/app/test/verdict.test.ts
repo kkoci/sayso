@@ -1,0 +1,44 @@
+// The receipt page's verdict, on the sample receipt: the real verifier, grouped into five rows.
+import { describe, expect, it } from 'vitest';
+import { sampleWorld } from '@mandate/verifier/sample';
+import { tamperPrice, tamperSeal, verify } from '../src/lib/verify.js';
+
+const states = (o: Awaited<ReturnType<typeof verify>>) => Object.fromEntries(o.rows.map((r) => [r.key, r.state]));
+
+describe('verdict', () => {
+  it('a good receipt: "Yes. It was allowed." with five green rows', async () => {
+    const w = await sampleWorld();
+    const o = await verify(w.receipt, w, true);
+    expect(o.kind).toBe('allowed');
+    expect(o.headline).toBe('Yes. It was allowed.');
+    expect(states(o)).toEqual({ adult: 'pass', agent: 'pass', shop: 'pass', limit: 'pass', sealed: 'pass' });
+    expect(o.rows.find((r) => r.key === 'adult')!.text).toBe('Over 18 and living in the UK. Their name was not shared.');
+  });
+
+  it('one changed byte in the seal: only "Paid by sealed code" goes red, and says why', async () => {
+    const w = await sampleWorld();
+    const o = await verify(tamperSeal(w.receipt), w, true);
+    expect(o.headline).toBe('No. This receipt was changed.');
+    expect(o.sub).toMatch(/^One check failed/);
+    expect(states(o)).toEqual({ adult: 'pass', agent: 'pass', shop: 'pass', limit: 'pass', sealed: 'fail' });
+    expect(o.rows.find((r) => r.key === 'sealed')!.text).toBe('This receipt was changed after payment. The seal does not match.');
+  });
+
+  it('one changed character in the price: "Within the limit" goes red; later checks say they did not run', async () => {
+    const w = await sampleWorld();
+    const t = tamperPrice(w.receipt);
+    expect(t.quote.amount).toBe('31000000');
+    const o = await verify(t, w, true);
+    expect(o.kind).toBe('changed');
+    expect(states(o)).toEqual({ adult: 'pass', agent: 'skip', shop: 'skip', limit: 'fail', sealed: 'skip' });
+    expect(o.rows.find((r) => r.key === 'limit')!.text).toMatch(/price on this receipt was changed/);
+  });
+
+  it('a network failure is not reported as a forged receipt', async () => {
+    const w = await sampleWorld();
+    const down = { ...w.payment, block: async () => { throw new Error('fetch failed: network unavailable'); } };
+    const o = await verify(w.receipt, { payment: down, identity: w.identity }, true);
+    expect(o.kind).toBe('error');
+    expect(o.headline).toBe("We couldn't check this receipt.");
+  });
+});
