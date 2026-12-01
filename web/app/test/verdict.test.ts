@@ -12,7 +12,25 @@ describe('verdict', () => {
     expect(o.kind).toBe('allowed');
     expect(o.headline).toBe('Yes. It was allowed.');
     expect(states(o)).toEqual({ adult: 'pass', agent: 'pass', shop: 'pass', limit: 'pass', sealed: 'pass' });
-    expect(o.rows.find((r) => r.key === 'adult')!.text).toBe('Over 18 and living in the UK. Their name was not shared.');
+    expect(o.rows.find((r) => r.key === 'adult')!.text).toBe('Over 18. Their name was not shared.');
+    expect(o.rows.find((r) => r.key === 'adult')!.proof.find((p) => p.label === 'Proved')!.value).toBe('age 18+');
+  });
+
+  it('the adult row never claims more than the proof: a proof showing extra facts fails, and the text does not repeat them', async () => {
+    const w = await sampleWorld();
+    const real = w.identity.verifyPresentation;
+    const identity = {
+      ...w.identity,
+      verifyPresentation: async (json: string, n: 'Testnet', b: string) => {
+        const v = await real(json, n, b);
+        const cs = v.credentialStatements[0]!;
+        return { ...v, credentialStatements: [{ ...cs, statement: [...cs.statement, { type: 'AttributeInSet', attributeTag: 'countryOfResidence', set: ['GB'] }] }] };
+      },
+    };
+    const o = await verify(w.receipt, { payment: w.payment, identity }, true);
+    const adult = o.rows.find((r) => r.key === 'adult')!;
+    expect(adult.state).toBe('fail');
+    expect(adult.text).not.toMatch(/UK|living/);
   });
 
   it('one changed byte in the seal: only "Paid by sealed code" goes red, and says why', async () => {

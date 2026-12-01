@@ -91,5 +91,6 @@ export async function checkIdentity(mandate: Mandate, presentationJson: string, 
     const same = want.length === got.length && want.every((w, i) => w === got[i]);
     r.require(same, '2d', `proof shows ${JSON.stringify(cs.statement)}, but the mandate requires ${JSON.stringify(requiredStatements(mandate))}`);
     r.pass('2d', 'proven statement equals required_proof');
+    r.checks[r.checks.length - 1]!.proven = cs.statement;
   });
 }

@@ -10,6 +10,8 @@ export interface CheckResult {
   /** Not run because an input it needs is missing (another check failed, or the network didn't
    *  answer). Counts as not passed. `detail` says why in plain words. */
   skipped?: true;
+  /** Check 2d only: the statements the identity proof actually proved. */
+  proven?: unknown[];
   /** Passed, but a person should see this (e.g. the machine's security status is out of date). */
   note?: string;
 }

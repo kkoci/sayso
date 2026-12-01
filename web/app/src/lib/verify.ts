@@ -83,7 +83,8 @@ const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-di
 function proofs(r: SpikeReceipt, allChecks: CheckResult[], sample: boolean): Record<GroupKey, ProofRow[]> {
   const m = r.mandate;
   const detail = (c: string) => allChecks.find((x) => x.check === c && x.ok)?.detail;
-  const stmt = m.required_proof.min_age !== undefined ? `age ${m.required_proof.min_age}+${m.required_proof.country_in ? `, lives in ${m.required_proof.country_in.join('/')}` : ''}` : `lives in ${m.required_proof.country_in?.join('/')}`;
+  const facts = provenFacts(allChecks, m);
+  const stmt = facts.length ? facts.map((f) => (f.kind === 'age' ? `age ${f.min}+` : `lives in ${f.countries.join('/')}`)).join(', ') : 'not verified';
   const link = (h: string) => (sample ? undefined : txLink(h));
   return {
     adult: [
@@ -137,11 +138,29 @@ function sealProof(r: SpikeReceipt, all: CheckResult[], sample: boolean, link: (
   return rows;
 }
 
-function plainText(key: GroupKey, r: SpikeReceipt): string {
+type Fact = { kind: 'age'; min: number } | { kind: 'country'; countries: string[] };
+
+/**
+ * What the identity proof proved, read from check 2d's verified statements (never from the
+ * mandate alone). 2d passes only if the proof shows exactly required_proof, so an age range in
+ * the proof is the mandate's min_age; countries come from the proof's own set.
+ */
+function provenFacts(all: CheckResult[], m: SpikeReceipt['mandate']): Fact[] {
+  const d = all.find((c) => c.check === '2d' && c.ok);
+  if (!d?.proven) return [];
+  const out: Fact[] = [];
+  for (const s of d.proven as { type?: string; attributeTag?: string; set?: string[] }[]) {
+    if (s.type === 'AttributeInRange' && s.attributeTag === 'dob' && m.required_proof.min_age !== undefined) out.push({ kind: 'age', min: m.required_proof.min_age });
+    if (s.type === 'AttributeInSet' && s.attributeTag === 'countryOfResidence' && s.set) out.push({ kind: 'country', countries: s.set });
+  }
+  return out;
+}
+
+function plainText(key: GroupKey, r: SpikeReceipt, all: CheckResult[]): string {
   const m = r.mandate;
   switch (key) {
     case 'adult': {
-      const parts = [m.required_proof.min_age !== undefined ? `Over ${m.required_proof.min_age}` : null, m.required_proof.country_in ? `living in ${m.required_proof.country_in.map(country).join(' or ')}` : null].filter(Boolean);
+      const parts = provenFacts(all, m).map((f) => (f.kind === 'age' ? `Over ${f.min}` : `living in ${f.countries.map(country).join(' or ')}`));
       return `${parts.join(' and ')}. Their name was not shared.`;
     }
     case 'agent': return 'Shopping agent, registered to them and active at the time.';
@@ -182,7 +201,7 @@ export async function verify(receipt: SpikeReceipt, chains: { payment: PaymentCh
     const passed = RESTS_ON[key].every((id) => all.filter((c) => c.check === id).length > 0 && all.filter((c) => c.check === id).every((c) => c.ok));
     let text: string;
     try {
-      text = plainText(key, receipt);
+      text = plainText(key, receipt, all);
     } catch {
       text = '';
     }

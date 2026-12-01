@@ -141,7 +141,7 @@ export async function sampleWorld(opts: { overLimit?: boolean; approve?: boolean
     per_item_cap: '50000000',
     merchants: [SAMPLE_ACCOUNTS.shop],
     categories: ['wine'],
-    required_proof: { min_age: 18, country_in: ['GB'] },
+    required_proof: { min_age: 18 },
     not_before: iso(yes),
     expiry: iso(day + 86400 - 1),
     exec_window_s: 60,

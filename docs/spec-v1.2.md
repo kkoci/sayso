@@ -193,6 +193,8 @@ Block hash plus position inside the block are recorded, because a reserve and a 
 
 ## Verifier checks
 
+**What the receipt says about the person (added 2 Dec).** Sayso permissions require age only (`required_proof: { "min_age": 18 }`); `country_in` stays in the format. The receipt's wording comes from the statements check 2d verified in the proof, never from the mandate alone: an age-only proof reads "Over 18. Their name was not shared."
+
 **Check 10, as built (added 2 Dec).** 10a to 10d split check 10; all four must pass. They run on the bundled evidence in the verifier's own browser: Intel's collateral comes from a PCCS (Phala's, `pccs.phala.network`, CORS open) and the allow-list from a public Base node (`eth_call allowedComposeHashes(h)` at the last Base block at or before the payment's Concordium block time). 10b and 10c read the quote only after 10a verified it; if 10a fails they report "couldn't check". Not yet covered: OS image and image-digest measurements (MRTD, RTMR0-2), key version retirement, and the full allow-list history over the mandate's life (10d reads the point in time of the payment).
 
 **TCB status rule (10a).** The status is the one Intel's current data gives when the receipt is checked.
