@@ -32,6 +32,7 @@
     "./identity-chain": "./src/identity-chain.ts",
     "./chain": "./src/chain.ts",
     "./merchant": "./src/merchant.ts",
-    "./sample": "./src/sample.ts"
+    "./sample": "./src/sample.ts",
+    "./badge": "./src/badge.ts"
   }
 }

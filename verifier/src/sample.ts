@@ -14,6 +14,7 @@ import {
   approvalMessage, buildPurchaseRecord, encodePurchaseMemo, formatTimestamp, hexToBytes, idSignMessage, mandateId, purchaseId, quoteId,
   reportData, requiredStatements, reservationStandinData, toHex, type Mandate, type Quote, type SpikeReceipt,
 } from '@mandate/receipt';
+import { badgeId } from './badge.js';
 import type { ChainPayload, ChainTx } from './blockitems.js';
 import type { IdentityChain } from './identity.js';
 import type { PaymentChain } from './payment.js';
@@ -26,6 +27,8 @@ export const SAMPLE_ACCOUNTS = {
 };
 const SEEDS = { owner: '01'.repeat(32), spend: '02'.repeat(32), controlOwner: '03'.repeat(32), control: '04'.repeat(32), shop: '05'.repeat(32), principal: '06'.repeat(32) };
 const CRED = 'a'.repeat(96);
+/** A sample registry badge (token 7 on <12802,0>), owned by the sample principal. */
+export const SAMPLE_BADGE = badgeId('4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796', 7n);
 export const SAMPLE_BLOCKS = { reservation: 'b1'.repeat(32), payment: 'b2'.repeat(32) };
 
 const pub = async (s: string) => toHex(await ed.getPublicKeyAsync(hexToBytes(s)));
@@ -78,7 +81,7 @@ export async function sampleWorld(opts: { overLimit?: boolean; approve?: boolean
     network: '4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796',
     contract: '<0,0>',
     principal_account: SAMPLE_ACCOUNTS.principal,
-    agent: 'ccd:testnet:agent-registry:placeholder/1',
+    agent: SAMPLE_BADGE,
     spending_account: SAMPLE_ACCOUNTS.spending,
     enforcer: { spend_key: await pub(SEEDS.spend), control_account: SAMPLE_ACCOUNTS.control, key_version: 1, allowed_code: ['c0'.repeat(32)] },
     token: { kind: 'CCD', id: 'CCD', decimals: 6 },
@@ -131,6 +134,10 @@ export async function sampleWorld(opts: { overLimit?: boolean; approve?: boolean
     txAt: async (b, i) => blocks[b]?.txs.find((t) => t.index === i) ?? null,
     finalizedIn: async (tx) => Object.entries(blocks).find(([, b]) => b.txs.some((t) => t.hashFromNode === tx))?.[0] ?? null,
     accountInfo,
+    agentOf: async (c, tokenIdHex) =>
+      c.index === 12802n && tokenIdHex === '0700000000000000'
+        ? { owner: SAMPLE_ACCOUNTS.principal, status: 'Active', revokedAt: null, metadataHash: null, agentUri: null, registeredAt: '2026-12-08T20:00:00Z' }
+        : null,
   };
   const identityProof = {
     sample: true,

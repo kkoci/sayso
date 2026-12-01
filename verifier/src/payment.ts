@@ -1,9 +1,9 @@
 // check-payment for run-1 receipts (SpikeReceipt: a RegisterData stand-in instead of a contract
 // reservation). Check numbers follow the spec's "Verifier checks" table; 7 is the stand-in.
 //
-// Not checked in run 1 (no contract, no badge): 1 is partial (the principal's mandate signature is
+// Not checked in run 1 (no contract): 1 is partial (the principal's mandate signature is
 // checked when the receipt carries one; there is no on-chain mandate record yet), 2 (identity: see
-// check-identity), 3 (agent badge), 11 (mandate status).
+// check-identity), 11 (mandate status). Check 3 (agent badge) runs after 7, as of the reservation block.
 import {
   approvalMessage, buildPurchaseRecord, decodePurchaseMemo, idSignMessage, mandateId, parseReservationStandinData, parseTimestamp, purchaseId,
   quoteFitsMandate, quoteId, reportData, toHex, validateMandate, validateQuote,
@@ -13,6 +13,7 @@ import { Buffer } from 'buffer';
 import { verifyAccountSignature, verifyMessageSignature, type AccountInfo } from '@concordium/web-sdk';
 import type { ChainTx } from './blockitems.js';
 import { parseVersionedAttestation } from './attestation.js';
+import { checkBadge, type BadgeChain } from './badge.js';
 import { CheckRunner, type Verdict } from './verdict.js';
 
 export interface BlockMeta {
@@ -30,6 +31,8 @@ export interface PaymentChain {
   /** Where a transaction hash is finalized, or null if not finalized. */
   finalizedIn(txHash: string): Promise<string | null>;
   accountInfo(address: string, block: string): Promise<AccountInfo>;
+  /** CIS-8004 `agentOf` at a block (check 3). */
+  agentOf: BadgeChain['agentOf'];
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -69,6 +72,15 @@ export async function checkPayment(receipt: SpikeReceipt, chain: PaymentChain): 
     }
     r.require(anchored.purchaseId === pid, '7', 'reservation is for a different purchase');
     r.pass('7', `reservation ${res.hashFromNode} from CONTROL commits to this purchase_id and tx_hash ${anchored.txHash.slice(0, 16)}…`);
+
+    // 3. Agent badge as of the reservation block: exists, Active, owned by the principal; bundled
+    //    card (if any) matches its hash.
+    const badge = await checkBadge({
+      agent: mandate.agent, principal: mandate.principal_account, network: mandate.network,
+      agentCardB64: receipt.agent_card ?? '', block: receipt.reservation.block,
+    }, chain);
+    r.require(badge.ok, '3', badge.ok ? '' : badge.reason);
+    r.pass('3', badge.detail);
 
     // 1 (partial). Principal's signature over mandate_id (signMessage over the 32 raw bytes),
     //    checked against the principal's keys at the reservation block. Run-1 receipts may carry

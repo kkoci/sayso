@@ -11,7 +11,7 @@ describe('checkReceipt (identity + payment) on the sample receipt', () => {
     const v = await checkReceipt(w.receipt, w);
     expect(v.result, JSON.stringify(v, null, 1)).toBe('AUTHORISED');
     expect(v.identity.checks.map((c) => c.check)).toEqual(['1', '2a', '2b', '2c', '2d']);
-    expect(v.payment.checks.map((c) => c.check)).toEqual(['6', '7', '1', '4', '5', '8', '9', '10']);
+    expect(v.payment.checks.map((c) => c.check)).toEqual(['6', '7', '3', '1', '4', '5', '8', '9', '10']);
   });
 
   it('one changed digit in the price fails check 6', async () => {

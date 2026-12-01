@@ -32,12 +32,12 @@ export interface Outcome {
 /** Which spec checks each row rests on. Check 1 is run in both the identity and payment passes. */
 export const RESTS_ON: Record<GroupKey, string[]> = {
   adult: ['1', '2a', '2b', '2c', '2d'],
-  agent: ['6'],
+  agent: ['6', '3'],
   shop: ['4'],
   limit: ['6', '7', '5'],
   sealed: ['8', '9', '10'],
 };
-const GROUP_OF: Record<string, GroupKey> = { '1': 'adult', '2': 'adult', '2a': 'adult', '2b': 'adult', '2c': 'adult', '2d': 'adult', '4': 'shop', '5': 'limit', '6': 'limit', '7': 'limit', '8': 'sealed', '9': 'sealed', '10': 'sealed' };
+const GROUP_OF: Record<string, GroupKey> = { '3': 'agent', '1': 'adult', '2': 'adult', '2a': 'adult', '2b': 'adult', '2c': 'adult', '2d': 'adult', '4': 'shop', '5': 'limit', '6': 'limit', '7': 'limit', '8': 'sealed', '9': 'sealed', '10': 'sealed' };
 
 const TITLES: Record<GroupKey, string> = {
   adult: 'A real adult said yes',
@@ -54,6 +54,7 @@ const FAIL_TEXT: Record<string, string> = {
   '2b': 'The age proof was made for a different permission.',
   '2c': 'The age proof belongs to someone else.',
   '2d': "The age proof doesn't show what the permission asked for.",
+  '3': "This agent isn't registered to the person, or its registration was revoked.",
   '4': "The shop's signature doesn't match. This may not be the shop's price.",
   '5': 'This purchase was outside what the person allowed.',
   '6': "The price on this receipt was changed. It doesn't match what was paid.",
@@ -84,9 +85,9 @@ function proofs(r: SpikeReceipt, allChecks: CheckResult[], sample: boolean): Rec
       ...(sample ? [{ label: 'Zero-knowledge', value: 'SAMPLE: no real proof in preview', warn: true }] : [{ label: 'Zero-knowledge', value: 'checked by the local verify service' }]),
     ],
     agent: [
-      { label: 'Agent', value: m.agent },
+      { label: 'Agent badge', value: m.agent },
       { label: 'Named in', value: 'the permission and the purchase' },
-      { label: 'Registry', value: 'not checked yet (badge not registered)', warn: true },
+      { label: 'Registry', value: detail('3') ?? 'checked at the purchase' },
     ],
     shop: [
       { label: 'Shop account', value: short(r.quote.merchant, 8), href: sample ? undefined : accountLink(r.quote.merchant) },
@@ -116,7 +117,7 @@ function plainText(key: GroupKey, r: SpikeReceipt): string {
       const parts = [m.required_proof.min_age !== undefined ? `Over ${m.required_proof.min_age}` : null, m.required_proof.country_in ? `living in ${m.required_proof.country_in.map(country).join(' or ')}` : null].filter(Boolean);
       return `${parts.join(' and ')}. Their name was not shared.`;
     }
-    case 'agent': return 'The shopping agent they approved.';
+    case 'agent': return 'Shopping agent, registered to them and active at the time.';
     case 'shop': return 'Cellar & Co, a shop they approved.';
     case 'limit':
       if (r.over_limit_approval) return `Over the limit, you approved it once. ${money(r.quote.amount)} against a ${money(m.cap)} limit.`;
@@ -150,7 +151,7 @@ export async function verify(receipt: SpikeReceipt, chains: { payment: PaymentCh
     pr = { adult: [], agent: [], shop: [], limit: [], sealed: [] };
   }
   const rows: Row[] = (Object.keys(RESTS_ON) as GroupKey[]).map((key) => {
-    const failed = all.find((c) => !c.ok && GROUP_OF[c.check] === key && key !== 'agent');
+    const failed = all.find((c) => !c.ok && GROUP_OF[c.check] === key);
     const passed = RESTS_ON[key].every((id) => all.filter((c) => c.check === id).length > 0 && all.filter((c) => c.check === id).every((c) => c.ok));
     let text: string;
     try {

@@ -14,6 +14,7 @@ import {
 } from '@mandate/receipt';
 import type { ChainPayload, ChainTx } from '../src/blockitems.js';
 import { checkPayment, type PaymentChain } from '../src/payment.js';
+import { SAMPLE_BADGE } from '../src/sample.js';
 
 const A = {
   spending: '3Cn4s3SJMEXMTroMva4pEM5WGER1CVKtj1nk6ypKwg7AJV6JqA',
@@ -55,6 +56,7 @@ async function world() {
   mandate.spending_account = A.spending;
   mandate.enforcer = { ...mandate.enforcer, control_account: A.control, spend_key: await pub(K.spend) };
   mandate.merchants = [A.shop];
+  mandate.agent = SAMPLE_BADGE;
   const mid = mandateId(mandate);
   const mkQuote = (amount: string, nonce: string): Quote => ({
     v: 1, mandate_id: mid, merchant: A.shop, pay_to: A.shop, item: 'Rioja', category: 'wine', token: { kind: 'CCD', id: 'CCD', decimals: 6 },
@@ -106,6 +108,7 @@ async function world() {
     txAt: async (b, i) => blocks[b]?.txs.find((t) => t.index === i) ?? null,
     finalizedIn: async (tx) => Object.entries(blocks).find(([, b]) => b.txs.some((t) => t.hashFromNode === tx))?.[0] ?? null,
     accountInfo: async (a) => info(a, keys[a]!),
+    agentOf: async (_c, t) => (t === '0700000000000000' ? { owner: mandate.principal_account, status: 'Active', revokedAt: null, metadataHash: null, agentUri: null, registeredAt: null } : null),
   };
   const rd = reportData(pid, pay.hashFromNode, mandate.enforcer.spend_key);
   const fakeQuote = new Uint8Array(1000);

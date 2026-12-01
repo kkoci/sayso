@@ -8,6 +8,7 @@
 //   AGENT_MODE      script (default, a fixed plan for safe recording) or llm (Claude, needs
 //                   ANTHROPIC_API_KEY or an `ant auth login` profile; the key is never logged)
 //   AGENT_MODEL     default claude-opus-5-5
+//   SAYSO_AGENT_BADGE the agent's registry badge id, ccd:<chain>/cis-2:<token address>
 //
 // State (permission, feed, receipts) lives in out/app/ (git-ignored).
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -122,7 +123,9 @@ const app = createServer({
     spendingAccount: accounts.spending?.address ?? null,
     controlAccount: accounts.control?.address ?? null,
     network: TESTNET_GENESIS,
-    agent: 'ccd:testnet:agent-registry:none/run1',
+    // The agent's registry badge (CAIP-19), once registered (STATUS.md, badge step). Until then a
+    // placeholder, and receipts fail check 3 "To this agent", as they should.
+    agent: process.env.SAYSO_AGENT_BADGE ?? 'ccd:testnet:agent-registry:none/run1',
   },
   enforcer,
   identity: sdkIdentityChain(grpc),
