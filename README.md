@@ -70,7 +70,12 @@ pnpm verify check-payment --receipt r.json
 - Until locked, allowed-code changes are public on Base: every compose hash the `DstackApp` owner
   adds or removes is a Base event, and until `disableUpgrades()` (Mon 7 Dec, after the final build)
   the owner could also change the contract's rules, which would be public too.
-- Run-1 hard caps: at most 1 CCD per purchase, `pay_to` must be the configured SHOP account.
+- Hard caps: at most 100 CCD per purchase (Allow this once can't lift it), `pay_to` must be the
+  configured SHOP account.
+- After a restart the budget is rebuilt from the chain, and it can over-count, never under-count: a
+  payment's memo names the purchase, not the permission, so each payment counts against every
+  permission whose time window contains it. Worst case, an agent is refused something it could have
+  bought; it never gets to spend more than its limit.
 
 ## Path to production
 

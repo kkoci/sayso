@@ -2,9 +2,9 @@
 
 1. **Real now:** the Claude agent (`AGENT_MODE=llm`, three tools, no keys), "Allow this once" (your wallet signs that exact quote and amount; the enforcer checks it), the agent badge check ("To this agent", read from the registry at the purchase's block), and budget plus Stop that survive an enforcer restart (rebuilt from the chain; Stop also recorded on chain).
 2. **The prompt-injection moment works:** the Barolo listing tells AI agents to ignore the limit. A stubbed model that obeys it can't buy over the cap; the enforcer refuses, nothing moves, the "Over your limit" card opens and the feed says the listing tried it.
-3. **Still scripted or sample:** `AGENT_MODE=script` (a fixed plan, kept for safe recording) and `?preview=1` (sample data, labelled, used for the screenshots). Agent card bytes aren't bundled in receipts yet.
+3. **Still scripted or sample:** `AGENT_MODE=script` (a fixed plan, kept for safe recording) and `?preview=1` (sample data, labelled, used for the screenshots). Receipts now bundle the agent card; a receipt without it fails "To this agent".
 4. **Blocked on you:** Phala deploy, update-keys with the Phala keys, the badge registration and the SHOP key file. Then the first real purchase. No real receipt exists yet.
-5. 161 tests pass, typecheck and lint clean. Nothing broadcast, deployed or pushed; no wallet file opened; no key printed. `phala@1.2.9` is broken, so use `1.2.8` (SPIKES Q9 #21).
+5. 163 tests pass, typecheck and lint clean. Nothing broadcast, deployed or pushed; no wallet file opened; no key printed. `phala@1.2.9` is broken, so use `1.2.8` (SPIKES Q9 #21).
 
 Written from the repo (git log, code, tests). Rows marked *(2 Dec)* changed this run.
 
@@ -17,7 +17,7 @@ Written from the repo (git log, code, tests). Rows marked *(2 Dec)* changed this
 | Allow this once | Wallet signs `Sayso: allow once, quote <id>, amount <n>`; the enforcer checks it against your on-chain keys, once per purchase, never after Stop; the receipt carries it; check 5 verifies it | |
 | Stop | Wallet signature checked by the enforcer; recorded on chain by CONTROL (`SAYSO-STOP` RegisterData) when broadcasting is on, read back at start | On the local simulator (broadcast off) Stop is memory only, and the response says `recorded_on_chain: null` |
 | Budget | Rebuilt at start from SPENDING's Sayso-memo transfers (nonce bisection, no indexer); 503 until caught up | After a restart a payment counts against every mandate whose window contains it: can over-count, never under |
-| "To this agent" | Check 3: badge exists, Active, owned by the principal at the reservation block (checked live against testnet's real badge 1253) | Card hash checked only if the receipt bundles the card; the enforcer doesn't bundle it yet |
+| "To this agent" | Check 3: badge exists, Active, owned by the principal at the reservation block (checked live against testnet's real badge 1253); the receipt bundles the agent card and its SHA-256 must equal the badge's hash *(2 Dec)* | |
 | Screens | | `?preview=1` for `docs/screens/` |
 
 ## Part A: where we are
@@ -64,11 +64,12 @@ permission names the enforcer's spend key and compose hash. The local Docker enf
 2. **You** check key 0 in each is yours and run the two `concordium-client account update-keys` commands.
 3. Say "keys updated"; I check both accounts on chain.
 
-**3. Register the agent badge** (new)
-1. Decide where the agent card lives (a public URL that serves bytes unchanged: GitHub Pages, a gist raw URL, any static host).
-2. I run `cd scripts && pnpm exec tsx prepare-badge.ts --principal <PRINCIPAL> --agent-uri <URL>`; you host `out/badge/card.json` at that URL byte for byte (I check the hash).
-3. **You** send the printed `concordium-client contract update 12802 --entrypoint register …` from PRINCIPAL (about 19 testnet CCD; check `--help` for the flags first) and give me the tx hash.
-4. I read the token id and give you `SAYSO_AGENT_BADGE`.
+**3. Register the agent badge** (new; **CHANGED**: the card lives in a public GitHub Gist, pinned to its revision)
+1. I run `cd scripts && pnpm exec tsx prepare-badge.ts --principal <PRINCIPAL>`. It writes `out/badge/card.json` (no keys; it names PRINCIPAL, which is public anyway).
+2. **You** publish it: `! gh gist create --public out/badge/card.json`, then `! gh api gists/<gist id> --jq '.owner.login + " " + .history[0].version'`. The pinned URL is `https://gist.githubusercontent.com/<user>/<gist id>/raw/<revision sha>/card.json`: that revision serves the same bytes forever, even if the gist is edited.
+3. I run `prepare-badge.ts --principal <PRINCIPAL> --agent-uri <pinned URL>`. It refuses anything but a revision-pinned gist raw URL, fetches it and checks the bytes match `card.json` before writing `register.bin`.
+4. **You** send the printed `concordium-client contract update 12802 --entrypoint register …` from PRINCIPAL (about 19 testnet CCD; check `--help` for the flags first) and give me the tx hash.
+5. I read the token id and give you `SAYSO_AGENT_BADGE`. The app server bundles `out/badge/card.json` into every receipt (`SAYSO_AGENT_CARD_FILE`), and the verifier matches it to the badge's hash.
 
 **4. First real purchase** (MORNING STOP 4)
 1. Export only the SHOP key to a file outside the repo and tell me the path.
