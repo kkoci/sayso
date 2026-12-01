@@ -84,8 +84,8 @@ export function Live() {
           <div className="budget">
             <p className="scope">{scopeLine(p.category, p.expiry)}</p>
             <p className="figure" aria-label={b ? `${money(b.spent)} of ${money(p.cap)} spent` : 'Spending not available'}>
-              <span className="big">{b ? money(b.spent, false) : '–'}</span>
-              <span className="of">of {money(p.cap)} spent</span>
+              <span className="big">{b ? money(b.spent) : '–'}</span>
+              <span className="of">of {money(p.cap, false)} spent</span>
             </p>
             <div className="bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></div>
             {live.budgetProblem && <p className="note" style={{ marginTop: 12 }}>{live.budgetProblem}</p>}

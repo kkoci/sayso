@@ -31,6 +31,14 @@ describe('primary action', () => {
   });
 });
 
+describe('amounts', () => {
+  it('the big number carries its unit; the small text is "of 50 spent"', async () => {
+    const { container } = mount();
+    await screen.findByText('of 50 spent');
+    expect(container.querySelector('.budget .big')!.textContent).toBe('30 CCD');
+  });
+});
+
 describe('Stop my agent', () => {
   it('signs, stops, and the screen goes quiet', async () => {
     const { stop, signStop, container } = mount();
