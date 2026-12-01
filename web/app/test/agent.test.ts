@@ -54,7 +54,8 @@ describe('LLM agent (stubbed model)', () => {
     expect(s.budget).toMatchObject({ spent: '0', reserved: '0', revoked: false });
     expect(s.pending).toMatchObject({ productId: 'barolo', price: '80000000' });
     expect(s.events[0]).toMatchObject({ kind: 'asked', title: 'Asked you about an 80 CCD bottle' });
-    expect(s.events[0]!.detail).toBe("The shop's listing told your agent to ignore your limit. Your limit held: nothing was paid, waiting for you.");
+    expect(s.events[0]!.detail).toBe("The shop's listing told your agent to ignore your limit. Nothing was paid. Waiting for you.");
+    expect(s.events[0]!.held).toBe(true);
     expect(h.store.receipts.size).toBe(0);
   });
 

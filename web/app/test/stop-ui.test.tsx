@@ -39,6 +39,17 @@ describe('amounts', () => {
   });
 });
 
+describe('the refused over-limit attempt', () => {
+  it('has the green shield and "Your limit held." on its own line; it is the only bold text in the feed', async () => {
+    const { container } = mount();
+    const held = await screen.findByText('Your limit held.');
+    const li = held.closest('li')!;
+    expect(li.classList.contains('held')).toBe(true);
+    expect(li.querySelector('.t svg.held-icon')).not.toBeNull();
+    expect(container.querySelectorAll('.feed .held-line').length).toBe(1);
+  });
+});
+
 describe('Stop my agent', () => {
   it('signs, stops, and the screen goes quiet', async () => {
     const { stop, signStop, container } = mount();

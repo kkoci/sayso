@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Header, Link, useApp, useRoute } from '../App.js';
-import { Bottle } from '../components/Icons.js';
+import { Bottle, Shield } from '../components/Icons.js';
 import { money } from '../lib/money.js';
 import type { Escalation, FeedEvent } from '../lib/types.js';
 
@@ -126,10 +126,11 @@ export function Live() {
 
 function FeedItem({ e }: { e: FeedEvent }) {
   return (
-    <li className={e.kind}>
+    <li className={`${e.kind}${e.held ? ' held' : ''}`}>
       <time dateTime={new Date(e.at * 1000).toISOString()}>{hhmm(e.at)}</time>
       <div>
-        <p className="t">{e.title}</p>
+        <p className="t">{e.held && <Shield size={20} className="held-icon" />}{e.title}</p>
+        {e.held && <p className="held-line">Your limit held.</p>}
         <p className="d">{e.detail}{e.receiptId && <> <Link to={`/r/${e.receiptId}`}>Receipt</Link></>}</p>
       </div>
     </li>

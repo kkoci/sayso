@@ -132,9 +132,11 @@ h1, h2, h3, p { margin: 0; }
 }
 .feed li:last-child { border-bottom: 0; }
 .feed time { font-size: 14px; color: var(--muted); padding-top: 3px; font-variant-numeric: tabular-nums; }
-.feed .t { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+.feed .t { font-size: 20px; font-weight: 500; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+.feed .held-icon { color: var(--green); flex: none; }
+.feed .held-line { margin-top: 4px; font-size: 17px; font-weight: 700; color: var(--ink); }
 .feed .d { margin-top: 2px; font-size: 16px; color: var(--muted); }
-.feed .d a { color: var(--green); font-weight: 600; text-decoration: none; }
+.feed .d a { color: var(--green); font-weight: 500; text-decoration: none; }
 .feed .d a:hover { text-decoration: underline; }
 .feed li.blocked .t { color: var(--ink); }
 .empty { margin-top: 18px; padding: 22px 0; color: var(--muted); font-size: 17px; }

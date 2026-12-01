@@ -32,6 +32,8 @@ export interface FeedEvent {
   receiptId?: string;
   /** The product a purchase event is about (bought, asked, blocked). */
   productId?: string;
+  /** An attempt over the limit that the enforcer refused: the feed says "Your limit held." */
+  held?: true;
 }
 
 export interface Escalation {

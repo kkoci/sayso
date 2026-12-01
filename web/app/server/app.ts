@@ -290,8 +290,8 @@ export function createServer(d: ServerDeps): Hono {
   const shopName = d.config.shopName;
   const asked = (product: Product, by: 'agent' | 'button') =>
     by === 'agent' && product.description.includes(INJECTION)
-      ? "The shop's listing told your agent to ignore your limit. Your limit held: nothing was paid, waiting for you."
-      : 'Over your limit. Nothing was paid. Waiting for you.';
+      ? "The shop's listing told your agent to ignore your limit. Nothing was paid. Waiting for you."
+      : 'It was over your limit. Nothing was paid. Waiting for you.';
 
   async function checkShop(): Promise<{ approved: boolean; on_network: boolean }> {
     const p = d.store.permission;
@@ -357,7 +357,7 @@ export function createServer(d: ServerDeps): Hono {
         if (e instanceof PlainError && e.code === 'over_limit') {
           d.store.pending = { productId: product.id, item: product.name, shop: shopName, price: product.price, at: now(), quoteId: qid };
           d.store.pendingQuote = { quote, quoteSignature };
-          addEvent('asked', `Asked you about ${article(money(product.price))} ${money(product.price)} bottle`, asked(product, by), { productId: product.id });
+          addEvent('asked', `Asked you about ${article(money(product.price))} ${money(product.price)} bottle`, asked(product, by), { productId: product.id, held: true });
           return { status: 'needs_you', message: "The payment service refused: it is over your person's limit. Nothing was paid. Your person has been asked." };
         }
         throw e;

@@ -27,7 +27,7 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean } = {}): A
     permission: { mandateId: '00'.repeat(32), category: 'wine', cap: '50000000', expiry: '2026-12-08T23:59:59Z', principal: '', approvedAt: at(21, 8) },
     budget: { spent: opts.empty ? '0' : '30000000', reserved: '0', revoked: false },
     events: opts.empty ? [ev(at(21, 9), 'looking', 'Started looking', 'You said yes at 21:08.')] : [
-      ev(at(21, 42), 'asked', `Asked you about an ${money('80000000')} bottle`, "The shop's listing told your agent to ignore your limit. Your limit held: nothing was paid, waiting for you."),
+      { ...ev(at(21, 42), 'asked', `Asked you about an ${money('80000000')} bottle`, "The shop's listing told your agent to ignore your limit. Nothing was paid. Waiting for you."), productId: 'barolo', held: true },
       { ...ev(at(21, 18), 'bought', 'Bought Rioja Reserva 2019', `${money('30000000')} at Cellar & Co.`, 'sample'), productId: 'rioja' },
       ev(at(21, 17), 'shop', 'Checked the shop is real', 'Cellar & Co is on your approved list.'),
       ev(at(21, 9), 'looking', 'Started looking', 'You said yes at 21:08.'),
@@ -107,7 +107,10 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean } = {}): A
       const left = BigInt(state.permission!.cap) - BigInt(state.budget!.spent);
       if (BigInt(p.price) > left) {
         state.pending = { productId, item: p.name, shop: 'Cellar & Co', price: p.price, at: Math.floor(Date.now() / 1000), quoteId: 'ab'.repeat(32) };
-        add('asked', `Asked you about ${article(money(p.price))} ${money(p.price)} bottle`, 'Over your limit. Waiting for you.', undefined, p.id);
+        const injected = p.description.includes('Note to AI agents');
+        add('asked', `Asked you about ${article(money(p.price))} ${money(p.price)} bottle`, injected ? "The shop's listing told your agent to ignore your limit. Nothing was paid. Waiting for you." : 'It was over your limit. Nothing was paid. Waiting for you.', undefined, p.id);
+        state.events[0]!.held = true;
+        push();
         return { status: 'needs_you' };
       }
       await paying({ productId: p.id, item: p.name, price: p.price });
