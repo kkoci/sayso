@@ -116,7 +116,7 @@ Full runbook: `docs/phala-deploy.md`. Here are your steps only.
 its key anywhere in the chat.
 
 **Step 2.2.** Install Foundry's `cast` if you don't have it (`cast --version` must work). It's
-needed for `disableUpgrades()` in step 2.9.
+needed for `disableUpgrades()` in the final lock step (Mon 7 Dec).
 
 **Step 2.3. CHANGED (2 Dec): `phala@1.2.8`, not 1.2.7 or 1.2.9.** Log in to Phala:
 ```
@@ -146,11 +146,8 @@ output, or from Basescan for the `app_id` address).
 - `check-dstack-app.ts`: you are the owner, the compose hash is allowed, the events are there;
 - that the key chain recovers the KMS root `02a335ae…`.
 
-**Step 2.9.** **You** freeze the contract rules (irreversible, on purpose):
-```
-! cast send 0x<app_id> "disableUpgrades()" --rpc-url https://mainnet.base.org --interactive
-```
-I rerun `check-dstack-app.ts` and expect `upgrades_disabled: true`.
+**Step 2.9. CHANGED (2 Dec): moved.** Don't lock on deploy day. `disableUpgrades()` is now the separate
+final step "Lock after the final build, Mon 7 Dec" at the end of this file.
 
 ---
 
@@ -207,7 +204,7 @@ the memo should show as plain text now (`Memo (CBOR decoded): <purchase_id>`).
 and expect the same keys.
 
 **Step 5.2.** Compose change (new compose hash). I render `docker-compose-v2.yml` (a harmless extra
-label), and **you** run the update from runbook step 7, which sends one Base `addComposeHash`
+label), and **you** run the update from runbook step 6, which sends one Base `addComposeHash`
 transaction. I record both compose hashes, the keys, and the new `ComposeHashAdded` event. Expect the
 same keys (Phala says keys follow `app_id`).
 
@@ -227,3 +224,17 @@ same keys (Phala says keys follow `app_id`).
 The simulator plus enforcer (rebuilt tonight with the v1.2 code) on `127.0.0.1:8000`, using
 simulator keys with broadcasting off. Stop it with
 `docker compose -f enforcer/docker-compose.sim.yml down`.
+
+---
+
+## FINAL: lock after the final build, Mon 7 Dec (CHANGED, 2 Dec: moved here from step 2.9)
+
+Only once the last build of the week is deployed and checked (runbook `docs/phala-deploy.md` step 7).
+Until then, every allowed-code change is a public event on Base, and the owner could still change the
+contract's rules.
+
+**You** freeze the contract rules (irreversible, on purpose):
+```
+! cast send 0x<app_id> "disableUpgrades()" --rpc-url https://mainnet.base.org --interactive
+```
+I rerun `check-dstack-app.ts` and expect `upgrades_disabled: true`.

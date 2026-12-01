@@ -67,6 +67,9 @@ pnpm verify check-payment --receipt r.json
   Phala an encrypted env var's value is not part of the compose hash.
 - Expiry is checked against chain time, not the host clock. The enforcer reads "now" from the slot
   time of the last finalized Concordium block; the TDX host controls the guest's clock.
+- Until locked, allowed-code changes are public on Base: every compose hash the `DstackApp` owner
+  adds or removes is a Base event, and until `disableUpgrades()` (Mon 7 Dec, after the final build)
+  the owner could also change the contract's rules, which would be public too.
 - Run-1 hard caps: at most 1 CCD per purchase, `pay_to` must be the configured SHOP account.
 
 ## Path to production

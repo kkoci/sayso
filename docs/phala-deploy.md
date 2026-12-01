@@ -49,7 +49,7 @@ run (with the `!` prefix in the Claude session), so no key ever passes through C
 
 1. A **fresh** EVM wallet (you said you'd make one). Fund it with about **0.002 ETH on Base
    mainnet**. The CLI refuses to deploy below 0.001 ETH; each transaction costs a fraction of a cent.
-2. Foundry's `cast`, for `disableUpgrades()` and manual `addComposeHash` (Windows: install Foundry
+2. Foundry's `cast`, for `disableUpgrades()` (step 7, Mon 7 Dec) and manual `addComposeHash` (Windows: install Foundry
    in WSL, or use `foundryup` from Git Bash; `cast --version` must work). `cast send --interactive`
    asks for the key without echoing it.
 3. `npx phala@1.2.8 login`.
@@ -137,23 +137,7 @@ and the events `Upgraded`, `DeviceAdded`, `ComposeHashAdded`, `OwnershipTransfer
 Also check that the `/keys` signature chain recovers `kms_root_k256` from that report
 (`verifier/src/keychain.ts`).
 
-## 6. Freeze the contract's rules: `disableUpgrades()` (you run this)
-
-Until this is called, the owner can replace the `DstackApp` logic itself, not just the list. After
-it, the owner can still add and remove compose hashes (each one a public event), which STOP 5 needs.
-
-```sh
-cast call 0x<app_id> "owner()(address)" --rpc-url https://mainnet.base.org     # must be your wallet
-cast send 0x<app_id> "disableUpgrades()" --rpc-url https://mainnet.base.org --interactive
-```
-
-Then rerun the `check-dstack-app.ts` command from step 5: expect `upgrades_disabled: true` and a
-`UpgradesDisabled()` event. **Irreversible**, which is the point.
-
-Production answer (not for the hackathon): `transferOwnership(<Safe or timelock>)` after this, and
-updates through Phala's `--prepare-only` / `--commit` flow.
-
-## 7. Later updates (STOP 5): a new compose hash
+## 6. Later updates (STOP 5): a new compose hash
 
 Simplest: the CLI does `addComposeHash` (and `addDevice` if the node changed) for you:
 
@@ -177,10 +161,31 @@ To block rollback to the old code afterwards: `cast send 0x<app_id> "removeCompo
 Phala's docs say keys derive from `app_id`, not from the compose hash, so the spend and control keys
 should be the same after the update. STOP 5 checks that.
 
+## 7. CHANGED (2 Dec): lock after the final build, Mon 7 Dec: `disableUpgrades()` (you run this)
+
+Moved out of the deploy steps. Don't lock on deploy day: the code will still change this week, and
+each new build goes through step 6. Run this once, on **Mon 7 Dec, after the final build** is
+deployed and checked.
+
+Until this is called, the owner can replace the `DstackApp` logic itself, not just the list. Every
+change, to the list or to the logic, is a public event on Base. After it, the owner can still add
+and remove compose hashes (each one a public event), but not change the rules.
+
+```sh
+cast call 0x<app_id> "owner()(address)" --rpc-url https://mainnet.base.org     # must be your wallet
+cast send 0x<app_id> "disableUpgrades()" --rpc-url https://mainnet.base.org --interactive
+```
+
+Then rerun the `check-dstack-app.ts` command from step 5: expect `upgrades_disabled: true` and a
+`UpgradesDisabled()` event. **Irreversible**, which is the point.
+
+Production answer (not for the hackathon): `transferOwnership(<Safe or timelock>)` after this, and
+updates through Phala's `--prepare-only` / `--commit` flow.
+
 ## Trust assumptions this adds (for the README)
 
 - **DstackApp owner** (your fresh wallet) can allow new code. Every change is a public Base event.
-  After `disableUpgrades()` it can't change the rules.
+  Until `disableUpgrades()` (step 7, Mon 7 Dec) it can also change the contract's rules; after it, it can't.
 - **Phala's KmsAuth owner** (`0x3926…a663`) can upgrade `KmsAuth`, the contract the KMS asks at
   boot. `disableUpgrades()` on our app doesn't constrain that.
 - **Phala's KMS** (attested; quote published in `kmsInfo()`) derives the keys.

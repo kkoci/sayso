@@ -58,7 +58,6 @@ permission names the enforcer's spend key and compose hash. The local Docker enf
 4. `! printf 'ENFORCER_TOKEN=%s\n' "$(openssl rand -hex 24)" > out/phase5/enforcer.env`
 5. I show the deploy command with the OS image filled in; **you** run it (key via `read -rs PRIVATE_KEY`).
 6. Tell me the CVM URL and the Base block. I check `/keys`, the compose hash, the DstackApp events, and wait for `caught up with the chain` in the public logs.
-7. **You** run `disableUpgrades()` (runbook step 6).
 
 **2. Update keys with the Phala keys** (MORNING STOP 3, **CHANGED**: only after step 1, never with local keys)
 1. I run `make-update-keys.ts --enforcer https://<cvm-url>/ …` and show you the two files and commands.
@@ -82,3 +81,7 @@ permission names the enforcer's spend key and compose hash. The local Docker enf
 2. Click **Stop my agent**, approve: the screen goes grey. On the shop, click **Agent tries to pay**: the feed shows "Blocked".
 3. Restart the CVM (`! npx phala@1.2.8 cvms restart <cvm-id>`), wait for `caught up with the chain`, reload `/live`: still stopped, same total.
 4. For the LLM run: give a new permission, restart the app server with `AGENT_MODE=llm` and `ANTHROPIC_API_KEY` set in your shell (or after `ant auth login`), and click **Send my agent shopping**. Whatever the model does with the Barolo listing, the card opens and nothing over the limit is paid.
+
+**Mon 7 Dec, last: lock after the final build** (**CHANGED**: moved out of the deploy steps)
+1. Only after the last build of the week is deployed and checked: **you** run `disableUpgrades()` (runbook step 7, MORNING "FINAL").
+2. Until then, allowed-code changes are public on Base, and the owner could still change the contract's rules.
