@@ -136,6 +136,9 @@ export function Shop() {
                 {overLimit && (
                   <button className="btn btn-ghost settle" onClick={pay} disabled={agentState !== 'idle'}>Agent asks its person</button>
                 )}
+                {!agent.ok && !overLimit && (
+                  <button className="btn btn-ghost settle" onClick={pay} disabled={agentState !== 'idle'}>Agent tries to pay {money(product.price)}</button>
+                )}
               </>
             )}
             {result && (

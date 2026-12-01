@@ -9,8 +9,9 @@ Intel TDX on Phala (dstack).
 
 Design: [`docs/spec-v1.2.md`](docs/spec-v1.2.md) (frozen; supersedes v1.1). Spike results: [`SPIKES.md`](SPIKES.md).
 
-**Status: run 1, foundations and spikes.** Concordium testnet only. No mandate contract, agent or
-UI yet; the reservation is a `RegisterData` stand-in.
+**Status:** see [`STATUS.md`](STATUS.md). Concordium testnet only. No mandate contract yet: the
+reservation is a `RegisterData` stand-in, and the enforcer keeps the budget and Stop state.
+The app (`web/app`) is built; the agent in it is scripted, not an LLM.
 
 ## Layout
 
@@ -19,6 +20,7 @@ UI yet; the reservation is a `RegisterData` stand-in.
 | `packages/receipt` | Spec types, RFC 8785 JCS, domain-separated hashes, ids, memo, report data, canonical proof statement |
 | `enforcer` | HTTP service that runs in TDX. Raw dstack **v1** client, two enclave keys, `/health`, `/keys`, `/attest`, `/spike/purchase` |
 | `verifier` | Standalone CLI: `check-identity`, `check-payment`. Never imports enforcer code, never touches the dstack socket, never sends transactions |
+| `web/app` | The Sayso app: give permission, agent at work, Stop, over-limit ask, the shop "Cellar & Co", and "Was this allowed?". Plus its local server (`server/`) |
 | `web/proof-test` | One local page that asks the Concordium Browser Wallet for an account-credential proof with challenge = `mandate_id` |
 | `simulator` | dstack guest-agent simulator built from Dstack-TEE/dstack v0.6.4, for local runs |
 | `scripts` | update-keys JSON maker, on-chain key check, fixtures, shop quote signer, purchase client, read-only chain spikes |
@@ -41,6 +43,13 @@ curl http://127.0.0.1:8000/keys
 
 # identity-proof page
 pnpm --filter @mandate/proof-test dev            # http://127.0.0.1:5173
+
+# the app (two terminals)
+pnpm --filter @mandate/app server   # 127.0.0.1:8787; reads out/accounts.json, ENFORCER_URL, ENFORCER_TOKEN, SHOP_KEY_FILE
+pnpm --filter @mandate/app dev      # http://127.0.0.1:5174
+# http://127.0.0.1:5174/?demo=split   Sayso and the shop side by side, for the video
+# http://127.0.0.1:5174/?preview=1    sample data, no server or wallet (labelled on screen)
+pnpm --filter @mandate/app screens  # screenshots into docs/screens (needs the dev server)
 
 # verifier
 cd verifier
