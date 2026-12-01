@@ -61,6 +61,8 @@ export interface Store {
   /** What the person typed, in their words: the agent's goal. */
   goal?: string;
   agentRunning?: boolean;
+  /** Sent shopping at least once under this permission. */
+  agentStarted?: boolean;
   receipts: Map<string, SpikeReceipt>;
   save(): void;
 }
@@ -132,6 +134,7 @@ export function createServer(d: ServerDeps): Hono {
       budget: null,
       events: [...d.store.events].reverse(),
       pending: d.store.pending,
+      agentActive: !!p && (!!d.store.agentStarted || !!d.store.agentRunning),
     };
     if (p) {
       try {
@@ -205,6 +208,7 @@ export function createServer(d: ServerDeps): Hono {
     const mid = mandateId(body.mandate);
     d.store.permission = { mandate: body.mandate, mandateId: mid, mandateSignature: body.mandateSignature, identityProof: body.identityProof, approvedAt: now() };
     d.store.events = [];
+    d.store.agentStarted = false;
     d.store.pending = null;
     d.store.pendingQuote = null;
     d.store.shopChecked = false;
@@ -390,6 +394,7 @@ export function createServer(d: ServerDeps): Hono {
     if (!d.store.permission) throw new PlainError(409, 'Give your agent permission first.');
     if (d.store.agentRunning) throw new PlainError(409, 'Your agent is already shopping.');
     d.store.agentRunning = true;
+    d.store.agentStarted = true;
     addEvent('looking', `Your agent is looking at ${shopName}`, d.agent?.mode === 'llm' ? 'It is reading the shop and deciding.' : 'It follows a fixed plan (recording mode).');
     void changed();
     void runAgent()

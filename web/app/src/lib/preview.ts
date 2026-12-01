@@ -29,6 +29,7 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean } = {}): A
       ev(at(21, 17), 'shop', 'Checked the shop is real', 'Cellar & Co is on your approved list.'),
       ev(at(21, 9), 'looking', 'Started looking', 'You said yes at 21:08.'),
     ],
+    agentActive: !opts.empty,
     pending: opts.pending ? { productId: 'barolo', item: 'Barolo Riserva 2016', shop: 'Cellar & Co', price: '80000000', at: at(21, 42), quoteId: 'ab'.repeat(32) } : null,
   };
   const subs = new Set<(s: LiveState) => void>();
@@ -116,6 +117,7 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean } = {}): A
       return { receiptId: 'sample' };
     },
     async runAgent() {
+      state.agentActive = true;
       add('looking', 'Your agent is looking at Cellar & Co', 'It follows a fixed plan (preview).');
       await this.buy('rioja');
       await this.buy('barolo');

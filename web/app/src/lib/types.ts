@@ -57,6 +57,8 @@ export interface LiveState {
   budgetProblem?: string;
   events: FeedEvent[];
   pending: Escalation | null;
+  /** The agent has been sent shopping under this permission (it holds it until Stop). */
+  agentActive: boolean;
 }
 
 export type GateLineView = { key: 'adult' | 'allowed' | 'name'; ok: boolean; text: string; detail: string };

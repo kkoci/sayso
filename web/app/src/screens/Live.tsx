@@ -55,6 +55,7 @@ export function Live() {
   }
   const b = live.budget;
   const stopped = !!b?.revoked;
+  const stoppedAt = live.events.find((e) => e.kind === 'stopped')?.at;
   const pct = b ? Math.min(100, Number((BigInt(b.spent) * 10000n) / BigInt(p.cap)) / 100) : 0;
 
   const stop = async () => {
@@ -90,18 +91,21 @@ export function Live() {
             {live.budgetProblem && <p className="note" style={{ marginTop: 12 }}>{live.budgetProblem}</p>}
           </div>
           {stopped ? (
-            <div className="stopped-card" role="status">
-              <strong>Your agent is stopped.</strong>
-              It can't buy anything with this permission. <Link to="/">Give a new one</Link>
+            <div className="stopped-line" role="status">
+              <p>{stoppedAt ? `Stopped at ${hhmm(stoppedAt)}. ` : 'Stopped. '}Your agent can't buy anything.</p>
+              <Link to="/" className="small-link">Give new permission</Link>
             </div>
-          ) : (
+          ) : live.agentActive ? (
             <>
-              <button className="btn btn-main stop" onClick={stop} disabled={stopping}>
+              <button className="btn btn-main primary" onClick={stop} disabled={stopping}>
                 <span className="sq" aria-hidden="true" />Stop my agent
               </button>
               <p className={`stop-note${stopMsg?.problem ? ' problem' : ''}`} role="status" aria-live="polite">{stopMsg?.text ?? 'Takes effect in seconds.'}</p>
-              <button className="btn btn-ghost btn-sm send" onClick={send} disabled={sending}>{sending ? 'Your agent is shopping…' : 'Send my agent shopping'}</button>
-              {sendMsg && <p className="stop-note problem" role="status">{sendMsg}</p>}
+            </>
+          ) : (
+            <>
+              <button className="btn btn-main primary" onClick={send} disabled={sending}>{sending ? 'Sending your agent…' : 'Send my agent shopping'}</button>
+              <p className={`stop-note${sendMsg ? ' problem' : ''}`} role="status" aria-live="polite">{sendMsg ?? 'It shops within the limit you set.'}</p>
             </>
           )}
         </div>

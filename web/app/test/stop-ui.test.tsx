@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Stop in the UI: the button asks the wallet to sign the Stop message for this permission, sends it,
-// and the screen goes quiet: no Stop button, a "stopped" card, greyed layout, and the feed says so.
+// The live screen's one primary action follows the agent's state: "Send my agent shopping" before it
+// starts, "Stop my agent" while it holds the permission, and after Stop a quiet screen with one line.
+// Stop asks the wallet to sign the Stop message for this permission and sends it.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, AppProvider } from '../src/App.js';
@@ -9,9 +10,9 @@ import { previewWallet, WalletError } from '../src/lib/wallet.js';
 
 afterEach(cleanup);
 
-function mount(walletOver: Partial<ReturnType<typeof previewWallet>> = {}) {
+function mount(walletOver: Partial<ReturnType<typeof previewWallet>> = {}, empty = false) {
   window.history.pushState(null, '', '/live');
-  const api = previewApi({ empty: true });
+  const api = previewApi({ empty });
   const wallet = { ...previewWallet(), ...walletOver };
   const stop = vi.spyOn(api, 'stop');
   const signStop = vi.spyOn(wallet, 'signStop');
@@ -19,13 +20,26 @@ function mount(walletOver: Partial<ReturnType<typeof previewWallet>> = {}) {
   return { api, stop, signStop, ...utils };
 }
 
+describe('primary action', () => {
+  it('before the agent starts: only "Send my agent shopping"; once sent, only "Stop my agent"', async () => {
+    mount({}, true);
+    const send = await screen.findByRole('button', { name: 'Send my agent shopping' });
+    expect(screen.queryByRole('button', { name: /stop my agent/i })).toBeNull();
+    await act(async () => { fireEvent.click(send); });
+    await screen.findByRole('button', { name: /stop my agent/i });
+    expect(screen.queryByRole('button', { name: 'Send my agent shopping' })).toBeNull();
+  });
+});
+
 describe('Stop my agent', () => {
   it('signs, stops, and the screen goes quiet', async () => {
     const { stop, signStop, container } = mount();
     const button = await screen.findByRole('button', { name: /stop my agent/i });
     expect(screen.getByText('Takes effect in seconds.')).toBeTruthy();
     await act(async () => { fireEvent.click(button); });
-    await waitFor(() => expect(screen.getByText('Your agent is stopped.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/^Stopped at \d\d:\d\d\. Your agent can't buy anything\.$/)).toBeTruthy());
+    expect(screen.getByRole('link', { name: 'Give new permission' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send my agent shopping' })).toBeNull();
     expect(signStop).toHaveBeenCalledWith('preview', '00'.repeat(32));
     expect(stop).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: /stop my agent/i })).toBeNull();
