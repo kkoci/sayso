@@ -286,6 +286,16 @@ all. MORNING.md gives two variants: an env value change, and a harmless compose-
     by decision (21 Nov): the image and CVM name `mandate-enforcer`
     (`docs/phala-deploy.md`), the `mandate-verify` CLI name, and the vectors' description string.
 
+21. **`phala@1.2.9` doesn't start (2 Dec).** Fresh install, Node 24: `ERR_PACKAGE_PATH_NOT_EXPORTED:
+    Package subpath './ed25519' is not defined by "exports"` in `@noble/curves`. 1.2.9 pins `@noble/curves`
+    2.4.0 but imports `@noble/curves/ed25519` (the 1.x path; 2.x exports `./ed25519.js`). `1.2.8` works and
+    has every flag the runbook uses. Runbook and MORNING now say `phala@1.2.8`. Worth reporting upstream.
+22. **Badge registration without the hosted builder (2 Dec).** The registry `<12802,0>` embeds its schema,
+    so `scripts/prepare-badge.ts` builds the `register` parameter locally (no address sent to the hosted
+    MCP). A node-side dry run (`invokeContract` as PRINCIPAL) of the built parameter succeeds, 2120 energy.
+    `agentOf` as a view call at a past block gives owner, status, revocation and metadata hash, which is
+    what check 3 needs.
+
 ## Spike 4. Registering an agent badge on testnet (CIS-8004)
 
 Status: ANSWERED read-only (18 Nov). Registering needs a human: it is a testnet transaction from

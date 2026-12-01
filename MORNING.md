@@ -108,6 +108,8 @@ message. That is the prompt's stop case, and I'll write it up.
 
 ## STOP 2: deploy the enforcer on Phala, Onchain KMS on Base
 
+**2 Dec: the order of tomorrow's steps is in STATUS.md ("Tomorrow, one step at a time"). It supersedes the STOP order here.**
+
 Full runbook: `docs/phala-deploy.md`. Here are your steps only.
 
 **Step 2.1.** Create the fresh EVM wallet. Send it about **0.002 ETH on Base mainnet**. Don't paste
@@ -116,9 +118,9 @@ its key anywhere in the chat.
 **Step 2.2.** Install Foundry's `cast` if you don't have it (`cast --version` must work). It's
 needed for `disableUpgrades()` in step 2.9.
 
-**Step 2.3.** Log in to Phala:
+**Step 2.3. CHANGED (2 Dec): `phala@1.2.8`, not 1.2.7 or 1.2.9.** Log in to Phala:
 ```
-! npx phala@1.2.7 login
+! npx phala@1.2.8 login
 ```
 
 **Step 2.4.** Say "go GHCR" with your GitHub user name. This is your OK to push the image publicly.
@@ -201,7 +203,7 @@ the memo should show as plain text now (`Memo (CBOR decoded): <purchase_id>`).
 
 ## STOP 5: keys across restart and update
 
-**Step 5.1.** I record `/keys`. Then: `! npx phala@1.2.7 cvms restart <cvm-id>`. I record `/keys` again
+**Step 5.1. CHANGED (2 Dec): `phala@1.2.8`.** I record `/keys`. Then: `! npx phala@1.2.8 cvms restart <cvm-id>`. I record `/keys` again
 and expect the same keys.
 
 **Step 5.2.** Compose change (new compose hash). I render `docker-compose-v2.yml` (a harmless extra

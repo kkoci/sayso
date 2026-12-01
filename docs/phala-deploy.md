@@ -1,6 +1,7 @@
 # Deploying the enforcer on Phala, Onchain KMS on Base
 
-Runbook for spec v1.2 "Public record of allowed code". Written 18 Nov 2026 against `phala@1.2.7`.
+Runbook for spec v1.2 "Public record of allowed code". Written 18 Nov 2026 against `phala@1.2.7`,
+**re-checked 2 Dec 2026 against `phala@1.2.8` and dstack v0.6.6** (see "Re-check, 2 Dec" below).
 **Nothing here has been run yet.** Commands that sign an EVM transaction or deploy are for you to
 run (with the `!` prefix in the Claude session), so no key ever passes through Claude.
 
@@ -25,6 +26,25 @@ run (with the `!` prefix in the Claude session), so no key ever passes through C
   (`0x2bf132cc…ec69`, 7 events from its deploy block) and the allow-list rebuilt from events matched
   the live contract state.
 
+## Re-check, 2 Dec 2026
+
+- **Use `phala@1.2.8`.** `1.2.9` (26 Nov, the npm `latest`) fails at start on a fresh install:
+  `ERR_PACKAGE_PATH_NOT_EXPORTED: Package subpath './ed25519' is not defined by "exports"` (it pins
+  `@noble/curves` 2.4.0 but imports the 1.x path). `1.2.8` and `1.2.7` start fine. Every flag this runbook
+  uses is unchanged in `1.2.8` (`deploy --kms base -n -c -e --image --public-* --wait --json --cvm-id
+  --prepare-only --commit --token --transaction-hash --no-pre-launch-script`, `PRIVATE_KEY`, `ETH_RPC_URL`).
+- Phala's current page "Deploying with Onchain KMS" (read with `phala docs read
+  phala-cloud/key-management/deploying-with-onchain-kms`) describes the same flow: one
+  `deployAndRegisterApp` on Base for the first deploy, `addComposeHash` (+ `addDevice`) for updates, at least
+  0.001 ETH, the default viem RPC for Base unless `ETH_RPC_URL` is set, env values encrypted to the app's key.
+- **dstack:** latest release v0.6.6 (20 Nov). `docs/guest-api-v1.md` is byte-identical to v0.6.4's, so the
+  enforcer's v1 calls (`Version`, `Info`, `GetKey`, `Attest`) are unchanged. 0.6.6's changes are v0 key
+  epochs and SEV-SNP. Any OS image 0.6.3 or newer still works.
+- `--secure-time` (default off) isn't needed: the enforcer takes "now" from the last finalized Concordium
+  block, never the CVM clock.
+- The enforcer now rebuilds budget and Stop state from the chain at start and answers 503 on purchases,
+  Stop and status until its log says `caught up with the chain` (`/keys` and `/health` answer at once).
+
 ## 0. Once: tools and wallet
 
 1. A **fresh** EVM wallet (you said you'd make one). Fund it with about **0.002 ETH on Base
@@ -32,7 +52,7 @@ run (with the `!` prefix in the Claude session), so no key ever passes through C
 2. Foundry's `cast`, for `disableUpgrades()` and manual `addComposeHash` (Windows: install Foundry
    in WSL, or use `foundryup` from Git Bash; `cast --version` must work). `cast send --interactive`
    asks for the key without echoing it.
-3. `npx phala@1.2.7 login`.
+3. `npx phala@1.2.8 login`.
 
 ## 1. Image (needs your OK to push; not done tonight)
 
@@ -54,8 +74,8 @@ cd ..
 ```
 
 Everything that is policy is literal in that file: the three accounts, `ENFORCER_ALLOW_BROADCAST`,
-the node address. The amount cap (1 CCD) and "pay_to = SHOP" are in the code, so the image digest
-covers them. Only `ENFORCER_TOKEN` comes from the encrypted env. Its **name** is measured (it is in
+the node address. The per-purchase hard cap (100 CCD) and "pay_to = SHOP" are in the code, so the image
+digest covers them. Only `ENFORCER_TOKEN` comes from the encrypted env. Its **name** is measured (it is in
 `allowed_envs`), its value is not, and the value is an access secret, not policy.
 
 Bearer token, kept out of the chat and out of shell history:
@@ -67,7 +87,7 @@ printf 'ENFORCER_TOKEN=%s\n' "$(openssl rand -hex 24)" > out/phase5/enforcer.env
 ## 3. OS image
 
 ```sh
-npx phala@1.2.7 os-images
+npx phala@1.2.8 os-images
 ```
 
 Pick a dstack image **0.6.3 or newer** (the v1 guest API needs it). Note its name for `--image`.
@@ -79,7 +99,7 @@ The private key goes in through a silent prompt into this shell's environment on
 
 ```sh
 read -rs PRIVATE_KEY && export PRIVATE_KEY      # paste the fresh wallet's key, Enter (nothing shows)
-npx phala@1.2.7 deploy --kms base \
+npx phala@1.2.8 deploy --kms base \
   -n mandate-enforcer \
   -c out/phase5/docker-compose.yml \
   -e out/phase5/enforcer.env \
@@ -111,7 +131,8 @@ cd scripts && pnpm exec tsx check-dstack-app.ts --app 0x<app_id> --compose-hash 
   --from-block <block of the deploy tx> --out ../out/phase5/dstack-app.json; cd ..
 ```
 
-Expect `compose_hash_allowed_now: true`, `owner` = your fresh wallet, `implementation_version: 2`,
+Also wait for `caught up with the chain` in the public logs (`npx phala@1.2.8 logs <cvm-id>`) before
+any purchase. Then expect from `check-dstack-app.ts`: `compose_hash_allowed_now: true`, `owner` = your fresh wallet, `implementation_version: 2`,
 and the events `Upgraded`, `DeviceAdded`, `ComposeHashAdded`, `OwnershipTransferred`, `Initialized`.
 Also check that the `/keys` signature chain recovers `kms_root_k256` from that report
 (`verifier/src/keychain.ts`).
@@ -138,16 +159,16 @@ Simplest: the CLI does `addComposeHash` (and `addDevice` if the node changed) fo
 
 ```sh
 read -rs PRIVATE_KEY && export PRIVATE_KEY
-npx phala@1.2.7 deploy --cvm-id <cvm-id> -c out/phase5/docker-compose-v2.yml --wait --json
+npx phala@1.2.8 deploy --cvm-id <cvm-id> -c out/phase5/docker-compose-v2.yml --wait --json
 unset PRIVATE_KEY
 ```
 
 The same thing done by hand, so you see the exact transaction first:
 
 ```sh
-npx phala@1.2.7 deploy --cvm-id <cvm-id> -c out/phase5/docker-compose-v2.yml --prepare-only --json   # prints compose_hash + commit token
+npx phala@1.2.8 deploy --cvm-id <cvm-id> -c out/phase5/docker-compose-v2.yml --prepare-only --json   # prints compose_hash + commit token
 cast send 0x<app_id> "addComposeHash(bytes32)" 0x<new compose_hash> --rpc-url https://mainnet.base.org --interactive
-npx phala@1.2.7 deploy --cvm-id <cvm-id> --commit --token <commit token> --transaction-hash 0x<addComposeHash tx>
+npx phala@1.2.8 deploy --cvm-id <cvm-id> --commit --token <commit token> --transaction-hash 0x<addComposeHash tx>
 ```
 
 To block rollback to the old code afterwards: `cast send 0x<app_id> "removeComposeHash(bytes32)"
