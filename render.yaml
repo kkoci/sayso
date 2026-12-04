@@ -1,0 +1,56 @@
+# Render Blueprint: the Sayso app (frontend + server) as ONE Docker web service with a 1 GB disk.
+# The enforcer is not here: it runs on Phala (docs/phala-deploy.md). docs/hosting.md walks through it.
+# Values marked `sync: false` are secrets or not known yet: Render asks for them in the dashboard.
+services:
+  - type: web
+    name: sayso
+    runtime: docker
+    dockerfilePath: ./web/app/Dockerfile
+    dockerContext: .
+    # The disk (sessions, receipts, the judge pool) needs a paid instance; Starter is the smallest.
+    plan: starter
+    region: frankfurt
+    healthCheckPath: /api/health
+    disk:
+      name: sayso-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: SAYSO_HOSTED
+        value: "1"
+      - key: SAYSO_JUDGE
+        value: "1"
+      - key: DATA_DIR
+        value: /var/data
+      - key: AGENT_MODE
+        value: llm
+      - key: LLM_RUNS_PER_SESSION
+        value: "3"
+      - key: LLM_RUNS_PER_DAY
+        value: "50"
+      - key: JUDGE_CLAIMS_PER_IP
+        value: "3"
+      # Public testnet addresses (out/accounts.json), not secrets.
+      - key: SAYSO_SPENDING
+        value: 47SSGNUMUMzWSecSRKwkDaM2zu7ugL19qJkrqhKNRxwXfDV8b7
+      - key: SAYSO_CONTROL
+        value: 3RWvFekneLoTVzJ7nJ3WFLDKmuy3pKzHxGLwd3Wf2tAn7uAoSS
+      - key: SAYSO_SHOP
+        value: 3QmiSzLiee2QRx2neFcmL477tGweteLdFnxZxULNTrGD8uowyY
+      # Add the SHOP key as a Secret File named shop.key in the dashboard; Render mounts it here.
+      - key: SHOP_KEY_FILE
+        value: /etc/secrets/shop.key
+      - key: ENFORCER_URL
+        sync: false
+      - key: ENFORCER_TOKEN
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: SAYSO_ADMIN_TOKEN
+        sync: false
+      - key: SAYSO_AGENT_BADGE
+        sync: false
+      - key: SAYSO_AGENT_CARD_URL
+        sync: false
+      - key: SAYSO_SAMPLE_RECEIPTS
+        sync: false

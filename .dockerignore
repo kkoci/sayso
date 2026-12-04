@@ -1,0 +1,13 @@
+# Build context for enforcer/Dockerfile and web/app/Dockerfile. Both COPY only named paths; this keeps
+# the context small and keeps state and secrets out of it.
+**/node_modules
+**/dist
+.git
+out
+data
+simulator/run
+*.key
+*.export
+.env
+.env.*
+docs/screens

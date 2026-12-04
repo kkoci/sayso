@@ -65,6 +65,29 @@ export interface LiveState {
   agentActive: boolean;
   /** A payment the enforcer is making right now. */
   paying: null | { productId: string; item: string; price: string };
+  /** local: the person's own computer; judge: a pool permission (hosted); own: their wallet (hosted). */
+  session?: 'local' | 'judge' | 'own';
+  /** How the agent's last run thought. */
+  lastRun?: AgentRunInfo | null;
+}
+
+/** The model, or the fixed script ("scripted run") and why. Both pay through the same real path. */
+export interface AgentRunInfo {
+  mode: 'llm' | 'script';
+  why?: string;
+}
+
+/** Judge mode, for the /judge page. */
+export interface JudgeInfo {
+  enabled: boolean;
+  total: number;
+  left: number;
+  /** Three or fewer left. */
+  low: boolean;
+  /** This browser session already holds a judge permission. */
+  mine: boolean;
+  /** Real receipts to look at when the pool is empty (purchase ids). */
+  samples: string[];
 }
 
 export type GateLineView = { key: 'adult' | 'allowed' | 'name'; ok: boolean; text: string; detail: string };
@@ -90,4 +113,8 @@ export interface AppConfig {
   problems: string[];
   shopKeyLoaded: boolean;
   preview: boolean;
+  /** Served from a public host (one session per browser), not the person's own computer. */
+  hosted?: boolean;
+  /** Judge mode is on (/judge). */
+  judge?: boolean;
 }

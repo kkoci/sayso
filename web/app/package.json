@@ -8,7 +8,8 @@
     "server": "tsx server/main.ts",
     "build": "vite build",
     "typecheck": "tsc --noEmit -p .",
-    "screens": "tsx test/screens.ts"
+    "screens": "tsx test/screens.ts",
+    "start": "tsx server/main.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
