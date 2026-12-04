@@ -92,7 +92,7 @@ function proofs(r: SpikeReceipt, allChecks: CheckResult[], sample: boolean): Rec
       { label: 'Revealed', value: 'nothing else (no name, no birth date)' },
       { label: 'Proof made for', value: `permission ${short(r.purchase_record.mandate_id)}` },
       { label: 'Belongs to', value: detail('2c')?.replace(/^credential .*? belongs to principal /, '') ?? short(m.principal_account), href: sample ? undefined : accountLink(m.principal_account) },
-      ...(sample ? [{ label: 'Zero-knowledge', value: 'SAMPLE: no real proof in preview', warn: true }] : [{ label: 'Zero-knowledge', value: 'checked by the local verify service' }]),
+      ...(sample ? [{ label: 'Zero-knowledge', value: 'SAMPLE: no real proof in preview', warn: true }] : [{ label: 'Zero-knowledge', value: "checked by Sayso's server (web-sdk); what it returned is checked here" }]),
     ],
     agent: [
       { label: 'Agent badge', value: m.agent },
