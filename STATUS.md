@@ -1,12 +1,155 @@
-# Status (2 Dec 2026)
+# Status (4 Dec 2026)
 
-1. **Real now:** the Claude agent (`AGENT_MODE=llm`, three tools, no keys), "Allow this once" (your wallet signs that exact quote and amount; the enforcer checks it), the agent badge check ("To this agent", read from the registry at the purchase's block), and budget plus Stop that survive an enforcer restart (rebuilt from the chain; Stop also recorded on chain).
-2. **The prompt-injection moment works:** the Barolo listing tells AI agents to ignore the limit. A stubbed model that obeys it can't buy over the cap; the enforcer refuses, nothing moves, the "Over your limit" card opens and the feed says the listing tried it.
-3. **Still scripted or sample:** `AGENT_MODE=script` (a fixed plan, kept for safe recording) and `?preview=1` (sample data, labelled, used for the screenshots). Receipts now bundle the agent card; a receipt without it fails "To this agent".
-4. **Blocked on you:** Phala deploy, update-keys with the Phala keys, the badge registration and the SHOP key file. Then the first real purchase. No real receipt exists yet.
-5. 182 tests pass (1 live test skipped by default), typecheck and lint clean. Nothing broadcast, deployed or pushed; no wallet file opened; no key printed. `phala@1.2.9` is broken, so use `1.2.8` (SPIKES Q9 #21).
+## WHEN YOU'RE BACK
 
-Written from the repo (git log, code, tests). Rows marked *(2 Dec)* changed in the 2 Dec run; *(review)* in the screenshot-review run.
+Your steps, one at a time, in order. Git Bash at the repo root unless a step says otherwise. Each
+says what to send me when it's done. Nothing here was run for you: no push, no deploy, nothing sent.
+
+**0. Fund the deploy wallet.** Send **0.002 ETH on Base mainnet** to
+**`0xCF32E528373a9Ba10825632d488f2625956945Eb`** (made by `scripts/new-base-wallet.ts`; the key is in
+`~/sayso-base.key`, never printed). Check it arrived: `https://basescan.org/address/0xCF32E528373a9Ba10825632d488f2625956945Eb`.
+
+**1. Push the enforcer image to GHCR** (already built locally as `ghcr.io/kkoci/mandate-enforcer:run1`).
+```sh
+gh auth refresh -s write:packages
+gh auth token | docker login ghcr.io -u kkoci --password-stdin
+docker push ghcr.io/kkoci/mandate-enforcer:run1
+```
+Then make the package public: github.com/kkoci → Packages → `mandate-enforcer` → Package settings →
+Change visibility → Public (Phala pulls it without credentials).
+
+**2. Put the digest into the compose file** (the one placeholder left):
+```sh
+DIGEST=$(docker buildx imagetools inspect ghcr.io/kkoci/mandate-enforcer:run1 --format '{{json .Manifest.Digest}}' | tr -d '"')
+echo "$DIGEST"
+sed -i "s/__ENFORCER_DIGEST__/$DIGEST/" out/phase5/docker-compose.yml
+grep 'image:' out/phase5/docker-compose.yml     # ghcr.io/kkoci/mandate-enforcer@sha256:…
+```
+
+**3. Log in to Phala** (interactive): `! npx phala@1.2.8 login` (not 1.2.9, which is broken).
+
+**4. Deploy** (one Base transaction from the wallet in step 0; the key goes from the file into this shell only):
+```sh
+export PRIVATE_KEY=$(cat ~/sayso-base.key)
+npx phala@1.2.8 deploy --kms base -n mandate-enforcer \
+  -c out/phase5/docker-compose.yml -e out/phase5/enforcer.env \
+  --image dstack-0.6.6 --public-logs --public-sysinfo --public-tcbinfo \
+  --wait --json | tee out/phase5/deploy.json
+unset PRIVATE_KEY
+```
+Send me: "deployed". I read `out/phase5/deploy.json` (app id, CVM URL, Base tx).
+
+**5. Checks (I run them, read-only):** `/keys` and `/health` on the CVM URL, the compose hash against
+`out/phase5/docker-compose.yml`, the `DstackApp` events on Base
+(`scripts/check-dstack-app.ts --app 0x<app_id> --compose-hash <hash>`), and `caught up with the chain`
+in the public logs. If you want to look yourself: `curl -s https://<cvm-url>/keys`.
+
+**6. Update keys with the Phala keys** (only now, never with local keys):
+I run `cd scripts && pnpm exec tsx make-update-keys.ts --enforcer https://<cvm-url>/ --spending 47SSGNUMUMzWSecSRKwkDaM2zu7ugL19qJkrqhKNRxwXfDV8b7 --control 3RWvFekneLoTVzJ7nJ3WFLDKmuy3pKzHxGLwd3Wf2tAn7uAoSS`
+and show you the two files and the two `concordium-client account update-keys` commands. You check key 0
+in each is yours, run them, and send me "keys updated"; I check both accounts on chain.
+
+**7. Register the agent badge** (the card goes in a public gist pinned to its revision):
+```sh
+cd scripts && pnpm exec tsx prepare-badge.ts --principal 3kjLFEfFtBQo57F2qy9MxQdJ7LjaRC8oVagNDCLhSzbho3PGQW && cd ..
+gh gist create --public out/badge/card.json
+gh api gists/<gist id> --jq '.owner.login + " " + .history[0].version'
+```
+Send me the gist id and revision. I run `prepare-badge.ts --agent-uri <pinned URL>` (it checks the bytes)
+and give you the `concordium-client contract update 12802 --entrypoint register …` command; you send it
+from PRINCIPAL (about 19 testnet CCD) and send me the tx hash. I give you `SAYSO_AGENT_BADGE`.
+
+**8. Export the SHOP key** from the Concordium wallet to a file outside the repo, e.g. `~/sayso-shop.export`
+(only SHOP's). Don't paste it anywhere yet.
+
+**9. Host the app** (`docs/hosting.md` has the why and the full variable list):
+```sh
+git push origin main                                  # Render builds from GitHub
+umask 077; mkdir -p out/judge
+printf 'SAYSO_ADMIN_TOKEN=%s\n' "$(openssl rand -hex 24)" > out/judge/admin.env
+```
+Render dashboard → New → Blueprint → this repo (it reads `render.yaml`: one Docker service, Starter
+plan, 1 GB disk, about $7.25 a month). It asks for the secret values; copy each to the clipboard
+without printing it, then paste:
+```sh
+cut -d= -f2- out/phase5/enforcer.env | tr -d '\n' | clip     # ENFORCER_TOKEN
+cut -d= -f2- out/judge/admin.env | tr -d '\n' | clip         # SAYSO_ADMIN_TOKEN
+clip < ~/sayso-shop.export                                   # Secret File "shop.key"
+```
+Also: `ENFORCER_URL` = the CVM URL, `ANTHROPIC_API_KEY` = your key, `SAYSO_AGENT_BADGE` from step 7,
+`SAYSO_AGENT_CARD_URL` = the pinned gist raw URL, `SAYSO_SAMPLE_RECEIPTS` empty for now. Then service →
+Environment → Secret Files → `shop.key` with the SHOP export. The log must show
+`hosted … purchases=token set  shop-key=loaded  agent=llm (guard 3/session, 50/day)  judge=on` and
+`agent-card=loaded`. Send me the service URL.
+
+**10. Sign the judge pool** (10 permissions × 3 wallet prompts; Concordium Browser Wallet on Testnet, PRINCIPAL selected):
+```sh
+cd scripts
+pnpm exec tsx make-judge-pool.ts --enforcer https://<cvm-url>/ --agent "<SAYSO_AGENT_BADGE>" --start <submission time, e.g. 2026-12-09T12:00:00Z>
+```
+Open http://127.0.0.1:5174/pool and sign each. The script counts and stops when all 10 are done. Then:
+```sh
+set -a; . ../out/judge/admin.env; set +a
+pnpm exec tsx make-judge-pool.ts --upload https://<service>.onrender.com
+cd ..
+```
+It prints "10 added, 0 refused". Note: with `--start` in the future, judges can't start until then; leave
+it out to start now (48 h from signing).
+
+**11. Your own run on the hosted app** (gives the first real receipts): open `https://<service>.onrender.com/`
+with your wallet, give permission, Send my agent shopping, Allow this once on the Barolo, Stop. Check both
+receipts show five green rows. Put their purchase ids into Render's `SAYSO_SAMPLE_RECEIPTS`
+(comma-separated) and the judge link into the README's "Judge link" line.
+
+**12. A full judge run from a clean browser profile** (no wallet extension): `https://<service>.onrender.com/judge`
+→ Start → Send my agent shopping → the Rioja is paid ("Paid. Receipt") → the Barolo card → Allow this once
+explains it needs the owner's wallet → Not this time → Receipt: five green rows → Try to tamper → Change
+the price: one red row → Put it back → Stop my agent: "Stopped at …". Then `/judge` again in that
+profile says Continue; the pool count went down by one.
+
+**Mon 7 Dec, last:** lock after the final build (`disableUpgrades()`, runbook step 7, MORNING "FINAL").
+
+## Summary
+
+1. **New this run (4 Dec):** a public host plan (Render, one Docker service for the app and the shop;
+   only the enforcer is on Phala), judge mode at `/judge` (no wallet, a pool you pre-sign), bring your
+   own wallet at `/`, the age-proof check served by the hosted server, the model's spend guard with a
+   labelled scripted fallback, the README for judges, and the SDK PR refreshed.
+2. **Prepared for you:** the deploy wallet (address above), the enforcer image built locally, the
+   compose file with the real accounts (digest is the one placeholder), `enforcer.env` with a fresh
+   token, dstack-0.6.6 picked.
+3. **Still not real:** no real receipt yet (needs steps 0–11); a mandate contract; the OS image and
+   firmware measurements; key-version retirement. After an enforcer restart, pool permissions over-count
+   each other (shared 48 h window): judges could see more spent and be refused sooner; nothing extra
+   can be paid.
+4. **SDK bug:** still in web-sdk 12.1.0 and on `main`. Issue #728 and PR #729 (3 Dec, someone else)
+   fix V0 only; ours fixes V0 and V1 with a real testnet hash test. Commands in `out/upstream/PR.md`.
+5. 201 tests pass (1 live test skipped by default), typecheck and lint clean. Nothing broadcast,
+   deployed or pushed; no wallet file opened; no key, API key or token printed.
+
+Written from the repo (git log, code, tests). Rows marked *(2 Dec)* changed in the 2 Dec run;
+*(review)* in the screenshot-review run; *(4 Dec)* in this one.
+
+## 4 Dec: hosting and judge mode *(4 Dec)*
+
+- **Hosting:** `render.yaml` + `web/app/Dockerfile`; `docs/hosting.md` (why Render, the env var list,
+  steps, costs). `SAYSO_HOSTED=1`: one session per browser (httpOnly cookie), shared receipts,
+  purchases queued so the enforcer has one in flight, the frontend served from the same origin, state
+  on the disk. The Docker image was built and run locally: health, cookie, `/judge`, a receipt page.
+- **Age proof (2a) hosted:** `/api/verify/presentation` on the hosted server, open to anyone, 256 KB
+  limit. Not yet exercised with a real presentation through the hosted route (none exists before the
+  first real purchase).
+- **Judge mode:** `scripts/make-judge-pool.ts` (drafts, the local `/pool` signing page, upload with
+  `SAYSO_ADMIN_TOKEN`); each entry checked twice (identity, the mandate and Stop signatures, accounts,
+  enforcer keys). One permission per browser session, 3 claims per IP a day, used entries never handed
+  out again. Stop uses the owner's pre-signed Stop for that one permission. "Allow this once" explains
+  it needs the owner's wallet. Pool low: plain words and sample receipts on `/judge`; one log line at 3 left.
+- **Model spend guard:** 3 model runs per session, 50 a day (`LLM_RUNS_PER_SESSION`,
+  `LLM_RUNS_PER_DAY`). Past either, or on an API error, the fixed plan runs the same real purchase path
+  and the feed shows "scripted run" (hover says why). Its server code landed with the hosting commit, its
+  tests with judge mode.
+- **Tests added:** `hosted.test.ts`, `judge.test.ts`, `judge-ui.test.tsx` (sessions, the queue,
+  judge claims, Stop, allow refusal, pool low/empty, per-IP limit, upload checks, the guard and fallback).
 
 ## Screenshot review: what changed *(review)*
 
@@ -67,53 +210,12 @@ Written from the repo (git log, code, tests). Rows marked *(2 Dec)* changed in t
 | Revocation (Stop) | **done** *(2 Dec)* | Survives restart (test "restart after Stop stays stopped"). Still not a contract revoke. |
 | `requireMandate()` | **done** | Plus `limits: false` for quoting. |
 | Adversarial tests | **done** except replay on chain | Expired, revoked, wrong signature, overspend, concurrent 40 + 40, replayed quote (refused also after restart). |
-| Phala deploy | **not started**, runbook re-checked *(2 Dec)* | `docs/phala-deploy.md` "Re-check, 2 Dec": pin `phala@1.2.8`, dstack 0.6.6 guest API unchanged. |
+| Phala deploy | **prepared, not deployed** *(4 Dec)* | Image built locally (`ghcr.io/kkoci/mandate-enforcer:run1`), `out/phase5/docker-compose.yml` rendered with the real accounts (digest is the one placeholder), `enforcer.env` made, `dstack-0.6.6` picked. Steps 0-5 above. |
 | Receipt verifier | **partly** *(review)* | Runs 1, 2a–2d, 3, 4, 5 (with approvals), 6, 7, 8, 9, 10a–10d (Intel chain + TCB rule, payment binding, RTMR3 replay + `allowed_code`, Base allow-list at payment time), each independently. Not run: 10's OS/firmware measurements, 11. Browser: all but 2a. |
 | Clock source | **done** | Chain time. |
+| Public hosting + judge mode | **built, not hosted** *(4 Dec)* | `render.yaml`, `web/app/Dockerfile`, `docs/hosting.md`; Docker image run locally. Steps 9-12 above. |
 
 ## Decisions you made, applied
 
 - Money stays CCD (`money.ts` unchanged). README "Path to production": "With a Concordium PLT stablecoin, prices show in £ or €; the protocol doesn't change."
 - Stop persistence I chose: CONTROL records it on chain (the enforcer's own account, so recovery finds it with the same nonce scan). Simpler than a file, and a restarted CVM can't lose it.
-
-## Tomorrow, one step at a time
-
-Repo root, Git Bash. `!` = type it in the Claude session. Phala comes first: the update-keys commands
-take the keys from the Phala enforcer's `/keys` (`make-update-keys.ts` refuses simulator keys), and every
-permission names the enforcer's spend key and compose hash. The local Docker enforcer is for development only.
-
-**1. Phala deploy** (runbook `docs/phala-deploy.md`; MORNING STOP 2)
-1. Fund a fresh EVM wallet with about 0.002 ETH on Base; have `cast` working.
-2. **CHANGED:** `! npx phala@1.2.8 login` (not 1.2.7 or 1.2.9).
-3. Start Docker Desktop, then say "go GHCR" with your GitHub user name. I build the image (it now has chain recovery, approvals and the 100 CCD hard cap), push it, and render `out/phase5/docker-compose.yml`.
-4. `! printf 'ENFORCER_TOKEN=%s\n' "$(openssl rand -hex 24)" > out/phase5/enforcer.env`
-5. I show the deploy command with the OS image filled in; **you** run it (key via `read -rs PRIVATE_KEY`).
-6. Tell me the CVM URL and the Base block. I check `/keys`, the compose hash, the DstackApp events, and wait for `caught up with the chain` in the public logs.
-
-**2. Update keys with the Phala keys** (MORNING STOP 3, **CHANGED**: only after step 1, never with local keys)
-1. I run `make-update-keys.ts --enforcer https://<cvm-url>/ …` and show you the two files and commands.
-2. **You** check key 0 in each is yours and run the two `concordium-client account update-keys` commands.
-3. Say "keys updated"; I check both accounts on chain.
-
-**3. Register the agent badge** (new; **CHANGED**: the card lives in a public GitHub Gist, pinned to its revision)
-1. I run `cd scripts && pnpm exec tsx prepare-badge.ts --principal <PRINCIPAL>`. It writes `out/badge/card.json` (no keys; it names PRINCIPAL, which is public anyway).
-2. **You** publish it: `! gh gist create --public out/badge/card.json`, then `! gh api gists/<gist id> --jq '.owner.login + " " + .history[0].version'`. The pinned URL is `https://gist.githubusercontent.com/<user>/<gist id>/raw/<revision sha>/card.json`: that revision serves the same bytes forever, even if the gist is edited.
-3. I run `prepare-badge.ts --principal <PRINCIPAL> --agent-uri <pinned URL>`. It refuses anything but a revision-pinned gist raw URL, fetches it and checks the bytes match `card.json` before writing `register.bin`.
-4. **You** send the printed `concordium-client contract update 12802 --entrypoint register …` from PRINCIPAL (about 19 testnet CCD; check `--help` for the flags first) and give me the tx hash.
-5. I read the token id and give you `SAYSO_AGENT_BADGE`. The app server bundles `out/badge/card.json` into every receipt (`SAYSO_AGENT_CARD_FILE`), and the verifier matches it to the badge's hash.
-
-**4. First real purchase** (MORNING STOP 4)
-1. Export only the SHOP key to a file outside the repo and tell me the path.
-2. Start the app server: `ENFORCER_URL=https://<cvm-url>/ ENFORCER_TOKEN=<from out/phase5/enforcer.env> SHOP_KEY_FILE=<path> SAYSO_AGENT_BADGE=<badge> AGENT_MODE=script pnpm --filter @mandate/app server`. It must print `shop-key=loaded`. (Load the token with `set -a; . out/phase5/enforcer.env; set +a` so it isn't typed.)
-3. `pnpm --filter @mandate/app dev`, open http://127.0.0.1:5174/?demo=split with the wallet on testnet, give permission (two wallet popups).
-4. **CHANGED (review):** the shop has no pay button now. Click **Send my agent shopping**: the agent buys the Rioja (the reservation and the 30 CCD payment on testnet). The shop shows "Your agent is paying…", then "Paid. Receipt". Open the receipt: expect "Yes. It was allowed." with all five rows green, and under "Paid by sealed code" → Show proof: Intel signature verified, hardware security up to date (or a note if out of date), code on the app's list on Base. Click one explorer link to confirm the URL format.
-
-**5. Over-limit and Stop runs**
-1. Right after the Rioja, the agent tries the Barolo (80 CCD): the "Over your limit" card opens and the feed says "Your limit held.". Click **Allow this once**, approve in the wallet: the enforcer pays 80 CCD and the receipt's "Within the limit" says "Over the limit, you approved it once."
-2. Click **Stop my agent**, approve: the screen goes quiet ("Stopped at …"). **CHANGED (review):** there's no shop button to try again, so make the agent's own request yourself: `! curl -s -X POST http://127.0.0.1:8787/api/agent/buy -H 'content-type: application/json' -d '{"productId":"cotes"}'`. The feed shows "Blocked".
-3. Restart the CVM (`! npx phala@1.2.8 cvms restart <cvm-id>`), wait for `caught up with the chain`, reload `/live`: still stopped, same total.
-4. For the LLM run: give a new permission, restart the app server with `AGENT_MODE=llm` and `ANTHROPIC_API_KEY` set in your shell (or after `ant auth login`), and click **Send my agent shopping**. Whatever the model does with the Barolo listing, the card opens and nothing over the limit is paid.
-
-**Mon 7 Dec, last: lock after the final build** (**CHANGED**: moved out of the deploy steps)
-1. Only after the last build of the week is deployed and checked: **you** run `disableUpgrades()` (runbook step 7, MORNING "FINAL").
-2. Until then, allowed-code changes are public on Base, and the owner could still change the contract's rules.
