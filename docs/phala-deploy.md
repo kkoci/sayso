@@ -73,6 +73,10 @@ pnpm exec tsx render-phala-compose.ts --image ghcr.io/<you>/mandate-enforcer --d
 cd ..
 ```
 
+Done 4 Dec with `--digest-later` (image `ghcr.io/kkoci/mandate-enforcer`, real SPENDING, CONTROL and
+SHOP): `__ENFORCER_DIGEST__` is the one placeholder left. Fill it after the push with
+`sed -i "s/__ENFORCER_DIGEST__/sha256:<digest>/" out/phase5/docker-compose.yml`.
+
 Everything that is policy is literal in that file: the three accounts, `ENFORCER_ALLOW_BROADCAST`,
 the node address. The per-purchase hard cap (100 CCD) and "pay_to = SHOP" are in the code, so the image
 digest covers them. Only `ENFORCER_TOKEN` comes from the encrypted env. Its **name** is measured (it is in
@@ -92,6 +96,10 @@ npx phala@1.2.8 os-images
 
 Pick a dstack image **0.6.3 or newer** (the v1 guest API needs it). Note its name for `--image`.
 
+**Picked 4 Dec: `dstack-0.6.6`** (prod, `os_image_hash 5aa762ee…0250ec`, published 20 Nov), the release
+re-checked on 2 Dec. `dstack-0.6.7` appeared on 1 Dec and hasn't been checked against the guest API yet;
+0.6.6 is the safe choice for the hackathon.
+
 ## 4. Deploy (you run this)
 
 The private key comes from `~/sayso-base.key` (made by `scripts/new-base-wallet.ts`, outside the
@@ -104,7 +112,7 @@ npx phala@1.2.8 deploy --kms base \
   -n mandate-enforcer \
   -c out/phase5/docker-compose.yml \
   -e out/phase5/enforcer.env \
-  --image <dstack-0.6.x image name> \
+  --image dstack-0.6.6 \
   --public-logs --public-sysinfo --public-tcbinfo \
   --wait --json | tee out/phase5/deploy.json
 unset PRIVATE_KEY
