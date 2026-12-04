@@ -1,8 +1,65 @@
 # Sayso
 
-Sayso (formerly Mandate). The mandate is the core primitive.
+**Give an AI shopping agent a spending limit it can't break, and let anyone check afterwards that it
+kept to it.** You tell Sayso what your agent may do ("Buy wine, up to 50 CCD, until midnight") and
+approve it in your Concordium wallet with a zero-knowledge proof that you're over 18; shops learn
+that and never your name. The agent shops by itself, but it holds no keys: every payment is signed by
+a small payment service running in sealed hardware (Intel TDX on Phala), which pays only what fits
+your permission. Even when a shop's listing tells the agent to ignore the limit, nothing over it is
+paid, and you're asked instead. Every purchase comes with a receipt anyone can check in a browser
+against the Concordium testnet: who approved it, that the shop's price and the payment match, and
+that the payment came from the sealed code.
 
-With Sayso, a shop can check for itself that an AI agent was allowed to make one exact purchase.
+**Judge link: `<filled in after the hosting step: https://<service>.onrender.com/judge>`** (no wallet needed).
+With the Concordium Browser Wallet on testnet, start at `/` instead and do every step yourself.
+
+### Try it in 60 seconds
+
+1. Open the judge link and press **Start**. You get your own permission: wine, up to 50 CCD (testnet money).
+2. Press **Send my agent shopping**. On the right, the shop refuses an unknown bot, then checks your
+   agent ("A real adult is behind it", "Name: hidden") and the agent pays 30 CCD on testnet.
+3. The agent then tries an 80 CCD bottle whose listing says "ignore your limit". The payment service
+   refuses, the feed says **Your limit held**, and a card asks you. Press **Not this time**.
+4. Click **Receipt**: five green rows. Open **Show proof** on any row to see what was checked.
+5. Press **Try to tamper → Change the price**: exactly one row turns red. **Put it back**.
+6. Back on the agent screen, press **Stop my agent**. It can't buy anything after that.
+
+### Built vs not built
+
+| | State |
+|---|---|
+| Permission in the wallet: signed mandate + zero-knowledge age proof | **Built**, checked by the server and in every receipt |
+| The AI agent (Claude, three tools, no keys) | **Built**. Hosted: 3 model runs per session, 50 a day; past that, or if the API fails, a fixed plan runs the same real purchase path, labelled "scripted run" |
+| Spending limit enforced by the payment service, not the agent | **Built** (enforcer). Over the limit: refused, nothing paid, you're asked |
+| "Allow this once" (your wallet signs that exact price) | **Built**. Needs your own wallet, so not in judge mode |
+| Stop | **Built**: a wallet signature, recorded on chain, survives a restart |
+| Real testnet payments with a memo, plus an on-chain reservation | **Built** (the reservation is a `RegisterData` stand-in) |
+| Receipt check in the browser, five rows, tamper demo | **Built**. Intel quote verified to Intel's root, code fingerprint checked against the public allow-list on Base |
+| Enforcer on Phala (TDX) | **Ready, deploying**: image built, compose rendered; see STATUS.md |
+| Judge mode and public hosting | **Built**; goes live with the hosting step |
+| A mandate smart contract (budget and Stop on chain) | **Not built**: the enforcer keeps budget and Stop and rebuilds them from the chain |
+| Checks of the OS image and firmware measurements, key-version retirement | **Not built** |
+| Mainnet, stablecoin prices, more shops | **Not built** (see Path to production) |
+
+### Concordium features used
+
+- **Identity proofs:** `requestVerifiablePresentation` with the permission's id as the challenge;
+  the age statement is checked cryptographically (web-sdk) and against the account that signed.
+- **Account keys / update-keys:** SPENDING and CONTROL get the enforcer's TDX-derived key as an extra
+  account key (`scripts/make-update-keys.ts`); the enforcer can sign payments, but only from those accounts.
+- **Memo transfers:** every payment carries the purchase id as a CBOR memo; budgets are rebuilt from them.
+- **Register data:** the reservation before each payment, and Stop, recorded on chain by CONTROL.
+- **CIS-2 agent registry:** the agent holds a badge in the testnet registry (contract 12802); the
+  receipt bundles its agent card and checks the card's hash and the owner at the purchase's block.
+- **`signMessage`:** the permission, Stop, "Allow this once", and the shop's signed price quotes.
+- **gRPC-web from the browser:** the receipt check reads blocks and transactions straight from a testnet node.
+- **The SDK fix:** web-sdk's `getAccountTransactionHash` leaves out the block item kind byte, so its
+  hash never matches the node's. We found it, worked around it, and prepared an upstream PR with
+  tests (`out/upstream/`); still unfixed in web-sdk 12.1.0.
+
+## About this repo
+
+Sayso (formerly Mandate). The mandate is the core primitive. With Sayso, a shop can check for itself that an AI agent was allowed to make one exact purchase.
 The receipt ties together the human's identity proof, the signed mandate, the shop's signed quote,
 an on-chain reservation, the payment, and a per-purchase attestation from an enforcer running in
 Intel TDX on Phala (dstack).
@@ -11,7 +68,8 @@ Design: [`docs/spec-v1.2.md`](docs/spec-v1.2.md) (frozen; supersedes v1.1). Spik
 
 **Status:** see [`STATUS.md`](STATUS.md). Concordium testnet only. No mandate contract yet: the
 reservation is a `RegisterData` stand-in, and the enforcer keeps the budget and Stop state.
-The app (`web/app`) is built; the agent in it is scripted, not an LLM.
+The app (`web/app`) is built, with a Claude agent (`AGENT_MODE=llm`) or a fixed plan. Hosting for
+judges: [`docs/hosting.md`](docs/hosting.md).
 
 ## Layout
 
@@ -57,7 +115,7 @@ pnpm verify check-identity --mandate m.json --proof p.json [--verifier-url http:
 pnpm verify check-payment --receipt r.json
 ```
 
-## Security notes for run 1
+## Security notes
 
 - Only the enforcer container mounts the dstack socket: anything that can reach it can get the keys.
 - Enclave seeds stay inside the `EnclaveKey` object. No route returns them; a test checks every
@@ -80,14 +138,37 @@ pnpm verify check-payment --receipt r.json
 ## Path to production
 
 - With a Concordium PLT stablecoin, prices show in £ or €; the protocol doesn't change.
+- Mainnet: the same accounts and keys on mainnet, the enforcer locked (`disableUpgrades()`), and the
+  OS image and firmware measurements checked in the receipt (today only the app's compose hash is).
+- Shops run `requireMandate()` themselves (it's a library in `verifier/`), against any Sayso
+  enforcer whose code they trust, instead of one demo shop.
+- The judge pool becomes onboarding: a person's first permission, signed in their own wallet.
 - A mandate contract replaces the enforcer's budget and Stop bookkeeping (spec "Contract: who may call what").
 - Concordium's protocol-level locks (roadmap) would stop a reserved payment at the instant of a revoke.
 
 ## Pre-existing vs new code
 
-Everything in this repository was written for the hackathon, starting 17 Nov 2026, except:
+The repo started on **17 Nov 2026** (first commit `dbbebe2`, a pnpm workspace scaffold); every
+commit since is in `git log`. Written for the hackathon, from that date:
 
-- `docs/spec-v1.1.md` and `docs/spec-v1.2.md`, the design (v1.2 folds in the spike findings);
+- all code in `packages/`, `enforcer/`, `verifier/`, `web/`, `scripts/`, and the tests;
+- `docs/spec-v1.2.md` (17 Nov onward). `docs/spec-v1.1.md` was written on 16 Nov, the day before the
+  repo, as the design to build.
+
+Taken from elsewhere:
+
 - third-party dependencies listed in the `package.json` files;
-- `simulator/` builds Phala's open-source dstack simulator from upstream source (Apache-2.0);
-  only the Dockerfile and the socket paths in `simulator/dstack.toml` are ours.
+- `simulator/` builds Phala's open-source dstack simulator from upstream source (Apache-2.0); only
+  the Dockerfile and the socket paths in `simulator/dstack.toml` are ours;
+- the test fixtures in `verifier/test/fixtures/`: a public Phala Cloud attestation (Redpill's gateway)
+  and a dstack test capture (see that folder's README).
+
+Earlier projects by the same author, and what came from them:
+
+- **DealProof** (March 2026, Python/FastAPI): two Claude agents negotiating inside Intel TDX on
+  Phala, with an attestation quote over the result. The ideas carried over: an AI agent whose
+  outcome is bound into a TDX quote's report data, and checking that quote. **No code was copied:**
+  DealProof is Python; Sayso's enforcer talks to dstack's v1 guest API directly in TypeScript.
+- **dealproof-settle** (26 Nov 2026, during this hackathon, Python): tamper-evident deal files
+  settled as payments that a person signs in a hardware wallet. The idea it shares: the agent never
+  holds a key, and money moves only through a signer it can't control. **No code was copied.**
