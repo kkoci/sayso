@@ -347,3 +347,5 @@ h1, h2, h3, p { margin: 0; }
 .judge-more a { color: var(--green); font-weight: 500; }
 .judge-pill { font-size: 14px; color: var(--ink-2); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; }
 .run-label { margin-left: 10px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; vertical-align: 1px; }
+.own-wallet-note { margin-top: 28px; font-size: 15px; }
+.own-wallet-note a { color: var(--green); font-weight: 500; }

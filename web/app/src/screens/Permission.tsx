@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatTimestamp, mandateId, toHex, type Mandate } from '@mandate/receipt';
-import { Header, useApp, useRoute } from '../App.js';
+import { Header, Link, useApp, useRoute } from '../App.js';
 import { Shield } from '../components/Icons.js';
 import { money, toSmallest, UNIT } from '../lib/money.js';
 import { parseSentence, untilLabel, type Parsed } from '../lib/parse.js';
@@ -86,7 +86,7 @@ export function Permission() {
         go('/live');
         return;
       }
-      if (!config) throw new Error("Sayso isn't running on this computer. Start it and try again.");
+      if (!config) throw new Error("Can't reach Sayso. Check your connection and try again.");
       if (config.problems.length) throw new Error(config.problems[0]);
       const acct = account ?? (await wallet.connect());
       setAccount(acct);
@@ -162,6 +162,9 @@ export function Permission() {
           <button className="btn btn-main" onClick={approve} disabled={busy}>Approve in your wallet</button>
         </div>
         <p className={`status-line${status?.problem ? ' problem' : ''}`} role="status" aria-live="polite">{status?.text}</p>
+        {config?.judge && (
+          <p className="note own-wallet-note">This needs the Concordium Browser Wallet on Testnet, with an identity. No wallet? <Link to="/judge">Try it as a judge</Link>, no wallet needed.</p>
+        )}
       </main>
     </>
   );

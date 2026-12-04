@@ -88,3 +88,14 @@ describe('own wallet session', () => {
     await waitFor(() => expect(signStop).toHaveBeenCalled());
   });
 });
+
+describe('bring your own wallet', () => {
+  it('the permission page, hosted with judge mode on, says it needs the wallet and links to /judge', async () => {
+    window.history.pushState(null, '', '/');
+    const api = previewApi({ empty: true });
+    api.config = async () => ({ shopName: 'Cellar & Co', shopAccount: null, spendingAccount: null, controlAccount: null, network: '', agent: '', enforcer: null, problems: [], shopKeyLoaded: false, preview: true, hosted: true, judge: true });
+    render(<AppProvider api={api} wallet={previewWallet()}><App /></AppProvider>);
+    await screen.findByText(/needs the Concordium Browser Wallet on Testnet/);
+    expect(screen.getByRole('link', { name: 'Try it as a judge' }).getAttribute('href')).toBe('/judge');
+  });
+});
