@@ -3,7 +3,10 @@
 import type { AccountSignatureMap, Mandate, SpikeReceipt } from '@mandate/receipt';
 import type { IdentityChain } from '@mandate/verifier/identity';
 import type { PaymentChain } from '@mandate/verifier/payment';
-import type { AppConfig, CheckoutView, LiveState, Product } from './types.js';
+import type { AppConfig, CheckoutView, JudgeInfo, LiveState, Product } from './types.js';
+
+/** One permission in the judge pool, signed in the owner's wallet on the /pool page. */
+export interface PoolDraft { mandate: Mandate; mandateId: string }
 
 export type BuyResult =
   | { status: 'bought'; receiptId: string }
@@ -16,7 +19,8 @@ export interface Api {
   submitPermission(p: { mandate: Mandate; mandateSignature: AccountSignatureMap; identityProof: unknown; sentence?: string }): Promise<{ mandateId: string }>;
   /** Live state now and on every change. Returns an unsubscribe function. */
   subscribe(cb: (s: LiveState) => void, onProblem: (msg: string | null) => void): () => void;
-  stop(signature: AccountSignatureMap): Promise<void>;
+  /** Stop. In judge mode the server uses the Stop the owner signed with the pool, so `null`. */
+  stop(signature: AccountSignatureMap | null): Promise<void>;
   products(): Promise<Product[]>;
   checkout(productId: string, as: 'unknown' | 'agent'): Promise<CheckoutView>;
   buy(productId: string): Promise<BuyResult>;
@@ -29,6 +33,13 @@ export interface Api {
   /** Chains the receipt check reads. Real: testnet over grpc-web from this browser. */
   chains(): Promise<{ payment: PaymentChain; identity: IdentityChain; label: string }>;
   reset(): Promise<void>;
+  /** Judge mode (hosted): the pool's state for this browser. */
+  judge(): Promise<JudgeInfo>;
+  /** Judge mode: claim one pre-signed permission for this browser session. */
+  startJudge(): Promise<{ mandateId: string }>;
+  /** Pool signing (local, scripts/make-judge-pool.ts). */
+  poolDrafts(): Promise<{ drafts: PoolDraft[] }>;
+  poolSigned(e: { mandate: Mandate; mandateSignature: AccountSignatureMap; identityProof: unknown; stopSignature: AccountSignatureMap }): Promise<{ signed: number; of: number }>;
 }
 
 /** An error with a message that is fine to show a person. */
@@ -39,7 +50,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     r = await fetch(path, { ...init, headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) } });
   } catch {
-    throw new ShownError("Sayso isn't running on this computer. Start it and try again.");
+    throw new ShownError("Can't reach Sayso. Check your connection and try again.");
   }
   const body = (await r.json().catch(() => null)) as (T & { error?: string }) | null;
   if (!r.ok) throw new ShownError(body?.error ?? (r.status === 404 ? "We couldn't find that." : 'Something went wrong. Try again.'));
@@ -88,8 +99,8 @@ export function httpApi(): Api {
         import('@concordium/web-sdk'), import('@mandate/verifier/chains'),
       ]);
       const g = new ConcordiumGRPCWebClient('https://grpc.testnet.concordium.com', 20000, { timeout: 20000 });
-      // Check 2a (the zero-knowledge proof) runs in web-sdk's wasm build on the local server; every
-      // other check, including what 2a returns, is checked here in the browser.
+      // Check 2a (the zero-knowledge proof) runs in web-sdk's wasm build on Sayso's server (the hosted
+      // one, or your own); every other check, including what 2a returns, is checked here in the browser.
       const verify = async (json: string, _network: 'Testnet', block: string) => {
         const r = await call<{ ok: boolean; verified?: { challenge: string; credentialStatements: { id: string; statement: unknown[] }[] }; reason?: string }>(
           '/api/verify/presentation', { method: 'POST', body: JSON.stringify({ json, block }) });
@@ -99,5 +110,9 @@ export function httpApi(): Api {
       return { payment: grpcPaymentChain(g), identity: grpcIdentityChain(g, verify), label: 'Concordium testnet' };
     },
     reset: () => call('/api/reset', { method: 'POST' }),
+    judge: () => call('/api/judge'),
+    startJudge: () => call('/api/judge/start', { method: 'POST' }),
+    poolDrafts: () => call('/api/pool/drafts'),
+    poolSigned: (e) => call('/api/pool/signed', { method: 'POST', body: JSON.stringify(e) }),
   };
 }

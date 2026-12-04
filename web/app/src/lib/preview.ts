@@ -19,7 +19,11 @@ export const PAY_MS = 1600;
 const DAY = Date.parse('2026-12-08T00:00:00Z') / 1000;
 const at = (h: number, m: number) => DAY + h * 3600 + m * 60 + new Date(DAY * 1000).getTimezoneOffset() * 60;
 
-export function previewApi(opts: { pending?: boolean; empty?: boolean; autoBuyAfterMs?: number } = {}): Api {
+export function previewApi(opts: {
+  pending?: boolean; empty?: boolean; autoBuyAfterMs?: number;
+  /** Judge mode: a pool permission, with this many left in the pool (default 7). */
+  judge?: boolean; poolLeft?: number;
+} = {}): Api {
   let n = 0;
   const ev = (time: number, kind: FeedEvent['kind'], title: string, detail: string, receiptId?: string): FeedEvent =>
     ({ id: `p${n++}`, at: time, kind, title, detail, receiptId });
@@ -34,6 +38,8 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean; autoBuyAf
     ],
     agentActive: !opts.empty,
     paying: null,
+    session: opts.judge ? 'judge' : 'local',
+    lastRun: opts.empty ? null : { mode: 'script', why: 'Preview.' },
     pending: opts.pending ? { productId: 'barolo', item: 'Barolo Riserva 2016', shop: 'Cellar & Co', price: '80000000', at: at(21, 42), quoteId: 'ab'.repeat(32) } : null,
   };
   const subs = new Set<(s: LiveState) => void>();
@@ -136,6 +142,7 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean; autoBuyAf
     },
     async runAgent() {
       state.agentActive = true;
+      state.lastRun = { mode: 'script', why: 'Preview.' };
       add('looking', 'Your agent is looking at Cellar & Co', 'It follows a fixed plan (preview).');
       await this.buy('rioja');
       await this.buy('barolo');
@@ -150,6 +157,21 @@ export function previewApi(opts: { pending?: boolean; empty?: boolean; autoBuyAf
       return { payment: w.payment, identity: w.identity, label: 'sample chain (preview)' };
     },
     async reset() {},
+    async judge() {
+      const left = opts.poolLeft ?? 7;
+      return { enabled: true, total: 10, left, low: left <= 3, mine: false, samples: ['sample'] };
+    },
+    async startJudge() {
+      state.session = 'judge';
+      push();
+      return { mandateId: '00'.repeat(32) };
+    },
+    async poolDrafts() {
+      return { drafts: [] };
+    },
+    async poolSigned() {
+      return { signed: 0, of: 0 };
+    },
   };
   // ?replay=1: the agent arrives at the shop and pays for the Rioja, as in the real flow.
   if (opts.autoBuyAfterMs !== undefined) {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Header, Link, useApp, useRoute } from '../App.js';
 import { Bottle, Shield } from '../components/Icons.js';
+import { JUDGE_ALLOW_TEXT } from '../lib/judge-copy.js';
 import { money } from '../lib/money.js';
 import type { Escalation, FeedEvent } from '../lib/types.js';
 
@@ -58,8 +59,22 @@ export function Live() {
   const stoppedAt = live.events.find((e) => e.kind === 'stopped')?.at;
   const pct = b ? Math.min(100, Number((BigInt(b.spent) * 10000n) / BigInt(p.cap)) / 100) : 0;
 
+  const judge = live.session === 'judge';
   const stop = async () => {
     setStopping(true);
+    if (judge) {
+      // Judge mode: the owner signed this permission's Stop with the pool; the server sends it.
+      setStopMsg({ text: 'Stopping…' });
+      try {
+        await api.stop(null);
+        setStopMsg(null);
+      } catch (e) {
+        setStopMsg({ text: (e as Error).message, problem: true });
+      } finally {
+        setStopping(false);
+      }
+      return;
+    }
     setStopMsg({ text: 'Approve in your wallet to stop your agent.' });
     try {
       const acct = account ?? (await wallet.connect());
@@ -93,7 +108,9 @@ export function Live() {
           {stopped ? (
             <div className="stopped-line" role="status">
               <p>{stoppedAt ? `Stopped at ${hhmm(stoppedAt)}. ` : 'Stopped. '}Your agent can't buy anything.</p>
-              <Link to="/" className="small-link">Give new permission</Link>
+              {judge
+                ? <Link to="/judge" className="small-link">Back to the start</Link>
+                : <Link to="/" className="small-link">Give new permission</Link>}
             </div>
           ) : live.agentActive ? (
             <>
@@ -110,7 +127,10 @@ export function Live() {
           )}
         </div>
         <section aria-labelledby="tonight">
-          <h2 id="tonight" className="feed-title">Tonight</h2>
+          <h2 id="tonight" className="feed-title">
+            Tonight
+            {live.lastRun?.mode === 'script' && <span className="run-label" title={live.lastRun.why}>scripted run</span>}
+          </h2>
           {live.events.length === 0 ? <p className="empty">Nothing yet tonight.</p> : (
             <ul className="feed" aria-live="polite">
               {live.events.map((e) => <FeedItem key={e.id} e={e} />)}
@@ -119,7 +139,7 @@ export function Live() {
           {liveProblem && <p className="note" role="status">{liveProblem}</p>}
         </section>
       </main>
-      {live.pending && !stopped && b && <OverLimit pending={live.pending} cap={p.cap} spent={b.spent} principal={p.principal} />}
+      {live.pending && !stopped && b && <OverLimit pending={live.pending} cap={p.cap} spent={b.spent} principal={p.principal} judge={judge} />}
     </>
   );
 }
@@ -137,12 +157,17 @@ function FeedItem({ e }: { e: FeedEvent }) {
   );
 }
 
-export function OverLimit({ pending, cap, spent, principal }: { pending: Escalation; cap: string; spent: string; principal: string }) {
+export function OverLimit({ pending, cap, spent, principal, judge = false }: { pending: Escalation; cap: string; spent: string; principal: string; judge?: boolean }) {
   const { api, wallet, account, setAccount } = useApp();
   const [busy, setBusy] = useState(false);
   // "Allow this once": you sign this exact price in your wallet; the payment service checks your
   // signature and only then signs the payment. Neither can do it alone.
   const allow = async () => {
+    // Judge mode: no wallet here, and only the owner's wallet can approve going over the limit.
+    if (judge) {
+      setMsg(JUDGE_ALLOW_TEXT);
+      return;
+    }
     setBusy(true);
     setMsg(null);
     try {

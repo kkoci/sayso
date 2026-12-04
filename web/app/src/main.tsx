@@ -18,7 +18,9 @@ const q = new URLSearchParams(window.location.search);
 const preview = q.has('preview');
 // ?replay=1 (preview): start empty and play the checkout sequence and the agent's purchase.
 const replay = q.has('replay');
-const api = preview ? previewApi({ pending: q.has('pending'), empty: q.has('empty') || replay, autoBuyAfterMs: replay ? 3600 : undefined }) : httpApi();
+const api = preview
+  ? previewApi({ pending: q.has('pending'), empty: q.has('empty') || replay, autoBuyAfterMs: replay ? 3600 : undefined, judge: q.has('judge'), poolLeft: q.has('poolLeft') ? Number(q.get('poolLeft')) : undefined })
+  : httpApi();
 const wallet = preview ? previewWallet() : browserWallet();
 
 createRoot(document.getElementById('root')!).render(

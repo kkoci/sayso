@@ -6,9 +6,11 @@ import { Permission } from './screens/Permission.js';
 import { Live } from './screens/Live.js';
 import { Shop } from './screens/Shop.js';
 import { ReceiptCheck } from './screens/Receipt.js';
+import { Judge } from './screens/Judge.js';
+import { Pool } from './screens/Pool.js';
 
 // ---------- a tiny router that keeps ?demo and ?preview across navigation ----------
-const KEEP = ['demo', 'preview', 'pending', 'empty', 'replay'];
+const KEEP = ['demo', 'preview', 'pending', 'empty', 'replay', 'judge'];
 export function href(path: string): string {
   const cur = new URLSearchParams(window.location.search);
   const keep = new URLSearchParams();
@@ -60,7 +62,7 @@ export function AppProvider({ api, wallet, children }: { api: Api; wallet: Walle
 }
 
 export function Header() {
-  const { wallet, account, setAccount } = useApp();
+  const { wallet, account, setAccount, live } = useApp();
   const [msg, setMsg] = useState<string | null>(null);
   const connect = async () => {
     setMsg(null);
@@ -73,7 +75,9 @@ export function Header() {
   return (
     <header className="header">
       <Link to="/" className="brand">Sayso</Link>
-      {account ? (
+      {live?.session === 'judge' ? (
+        <div className="wallet"><span className="judge-pill">Judge mode: no wallet needed</span></div>
+      ) : account ? (
         <div className="wallet"><span className="dot" aria-hidden="true" />Concordium Wallet connected</div>
       ) : (
         <div className="wallet">
@@ -89,6 +93,8 @@ function Screen({ path }: { path: string }) {
   if (path === '/live') return <Live />;
   if (path === '/shop') return <Shop />;
   if (path === '/check') return <ReceiptCheck />;
+  if (path === '/judge') return <Judge />;
+  if (path === '/pool') return <Pool />;
   const m = /^\/r\/([^/]+)$/.exec(path);
   if (m) return <ReceiptCheck id={decodeURIComponent(m[1]!)} />;
   return <Permission />;

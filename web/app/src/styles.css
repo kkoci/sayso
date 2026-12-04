@@ -328,3 +328,22 @@ h1, h2, h3, p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
 }
+
+/* ---------- judge mode ---------- */
+.judge { width: 720px; margin: 0 auto; padding-top: 72px; padding-bottom: 72px; }
+.judge .eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.judge h1 { margin-top: 10px; font-size: 52px; line-height: 1.06; font-weight: 700; letter-spacing: -0.035em; }
+.judge .lede { font-size: 19px; color: var(--ink-2); }
+.judge-start { margin-top: 36px; display: flex; align-items: center; gap: 20px; }
+.judge-start .status-line { margin: 0; }
+.pool-note { margin-top: 28px; font-size: 17px; color: var(--ink-2); }
+.samples { margin: 12px 0 0; padding: 0; list-style: none; font-size: 17px; }
+.samples li { margin-top: 6px; }
+.samples a { color: var(--green); font-weight: 500; }
+.samples .muted { color: var(--muted); font-size: 15px; }
+.judge-more { margin-top: 48px; padding-top: 22px; border-top: 1px solid var(--line); font-size: 16px; color: var(--ink-2); }
+.judge-more p { line-height: 1.6; }
+.judge-more svg { vertical-align: -4px; margin-right: 8px; }
+.judge-more a { color: var(--green); font-weight: 500; }
+.judge-pill { font-size: 14px; color: var(--ink-2); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; }
+.run-label { margin-left: 10px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; vertical-align: 1px; }
