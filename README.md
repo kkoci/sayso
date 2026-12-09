@@ -1,5 +1,24 @@
 # Sayso
 
+## Status at submission (9 Dec)
+
+What is real today, and what isn't:
+
+- **Real:** the code in this repo and its tests (201 passing). This covers the permission flow with
+  the Concordium Browser Wallet (signed permission and zero-knowledge age proof), the Claude agent,
+  the payment service's limit checks, the shop, Stop, "Allow this once", and the receipt check.
+- **The payment service (enforcer) runs only locally**, against the dstack simulator, with
+  broadcasting off. No purchase has been paid on testnet through the app yet, and no real receipt
+  exists. A receipt from the simulator fails "Paid by sealed code", which is correct: the
+  simulator's attestation isn't signed by Intel.
+- **The Phala deploy is prepared but not run:** the image is built and the compose file rendered.
+  The steps are in `docs/phala-deploy.md` and `STATUS.md`.
+- **Hosting and judge mode are built but not deployed:** `render.yaml`, the Dockerfile and `/judge`
+  exist and were tested locally in Docker. There is no public URL, so the judge link below is a
+  placeholder.
+- **The demo video uses preview sample data** (`?preview=1` / `?demo=split`). The app labels it on
+  screen. The video shows no real payment, and its receipt is a sample.
+
 **Give an AI shopping agent a spending limit it can't break, and let anyone check afterwards that it
 kept to it.** You tell Sayso what your agent may do ("Buy wine, up to 50 CCD, until midnight") and
 approve it in your Concordium wallet with a zero-knowledge proof that you're over 18; shops learn
@@ -35,8 +54,8 @@ With the Concordium Browser Wallet on testnet, start at `/` instead and do every
 | Stop | **Built**: a wallet signature, recorded on chain, survives a restart |
 | Real testnet payments with a memo, plus an on-chain reservation | **Built** (the reservation is a `RegisterData` stand-in) |
 | Receipt check in the browser, five rows, tamper demo | **Built**. Intel quote verified to Intel's root, code fingerprint checked against the public allow-list on Base |
-| Enforcer on Phala (TDX) | **Ready, deploying**: image built, compose rendered; see STATUS.md |
-| Judge mode and public hosting | **Built**; goes live with the hosting step |
+| Enforcer on Phala (TDX) | **Prepared, not deployed**: image built, compose rendered; runs locally on the dstack simulator only |
+| Judge mode and public hosting | **Built, not deployed**: tested locally in Docker, no public URL yet |
 | A mandate smart contract (budget and Stop on chain) | **Not built**: the enforcer keeps budget and Stop and rebuilds them from the chain |
 | Checks of the OS image and firmware measurements, key-version retirement | **Not built** |
 | Mainnet, stablecoin prices, more shops | **Not built** (see Path to production) |
