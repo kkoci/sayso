@@ -7,11 +7,10 @@ that it kept to it. You write the permission ("Buy wine, up to 50 CCD, until mid
 it in your Concordium wallet, along with a zero-knowledge proof that you're over 18. Shops learn
 that, but never your name. The agent shops by itself, but it holds no keys. Every payment is signed by a small payment
 service built to run in sealed hardware (Intel TDX on Phala). It pays only what fits your
-permission. Suppose a shop's listing tells the agent to ignore its limit. Nothing over the limit is
-paid, and you're asked instead. You can stop the agent at any time with one wallet signature. Every
+permission. Even when a shop's listing tells the agent to ignore its limit, nothing over it is paid,
+and you're asked instead. Every
 purchase comes with a receipt that anyone can check in a browser against the Concordium testnet:
-who approved it, that the agent is registered to them, that the price and the payment match, and
-that the payment came from the sealed code.
+who approved it, that the price and payment match, and that the sealed code paid.
 
 At submission, the payment service runs locally on the dstack simulator. The Phala deploy and the
 public hosting are prepared but not run. See "Status at submission" in the README.
