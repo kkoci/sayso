@@ -3,9 +3,39 @@
 ## After the hackathon
 
 The hackathon has ended. The submitted version is tagged `submission-9dec`. The steps below were
-written on 4 Dec, and these are still not live: the enforcer on Phala (the compose file still has the
-`__ENFORCER_DIGEST__` placeholder), a paid testnet purchase and a real receipt, the
-update-keys, public hosting and judge mode, and the `disableUpgrades()` lock.
+written on 4 Dec, and these are still not live: the enforcer on Phala, a paid testnet purchase and a
+real receipt, the update-keys, public hosting and judge mode, and the `disableUpgrades()` lock.
+
+**Enforcer image, 25 Dec** (replaces `run1` in steps 1 and 2 below; those two are done):
+
+- Built from commit `7324500502bc8ccf26deede25c2447308f1693db` as `ghcr.io/kkoci/mandate-enforcer:run2`.
+- Pushed to GHCR. Digest, read from GHCR:
+  `sha256:973177217afbf8ea82f797a9c5d7e75ba2361637585369e8167371adc5b38263` (an OCI index: the
+  linux/amd64 image plus an attestation manifest).
+- `out/phase5/docker-compose.yml` now pins `ghcr.io/kkoci/mandate-enforcer@sha256:9731…b38263`.
+- Checked first: 201 tests pass, and `/health` and `/keys` answer on the local simulator with
+  broadcasting off.
+- The GHCR package was created private and was made public before the deploy (Phala pulled it).
+- `phala@1.2.8` still starts, and `os-images` still lists `dstack-0.6.6` with the same hash
+  (`5aa762ee…0250ec`). `dstack-0.6.7` is now listed too.
+
+**Enforcer on Phala, 25 Dec** (steps 1–5 below are done; step 6's files are written, the commands not run):
+
+- CVM `73184d89-2516-42ab-8a3e-790212181dc8`, `tdx.small` on prod5 (US-WEST-1), `dstack-0.6.6`.
+- App id (= `DstackApp` on Base): `0xd908416217641a305f8f19f727303fd062d61167`.
+- URL: `https://d908416217641a305f8f19f727303fd062d61167-8000.dstack-base-prod5.phala.network`
+- Base deploy transaction: `0xbdfbadb79e0cadc5a4a579086d137a601c138e9f02fefea1b98ec9c8759520d7`
+  (block 75194353, 20:07:26 UTC). Owner `0xcf32…45eb`. Compose hash
+  `489b82c40fc8f541f50e28a66ecca6d73e09910351afdebda27c418d5ea0aa39`.
+- The CVM stayed `awaiting_finality` until 20:47 UTC, about 40 minutes after the transaction. The CLI's
+  `--wait` gives up after 299 s and reports a failure. The deploy itself was fine.
+- Checks, all passing: `/health` and `/keys` answer. The sha256 of `app_compose` equals
+  `compose_hash`, and its compose file is byte-for-byte `out/phase5/docker-compose.yml`. On Base the
+  compose hash is allowed now, the owner is the deploy wallet, `implementation_version` is 2, and
+  upgrades are not yet disabled. Both `/keys` signature chains recover the KMS root
+  `02a335ae…7af721` from `kms_root_k256`. The logs say "caught up with the chain" (0 payments, 0 stops).
+- Update keys: `out/phase4/update-keys-spending.json` and `update-keys-control.json` (key 1 = enclave
+  spend `b7764e11…9f8a` / control `2c0476fa…05fa`). Not applied yet.
 
 ## WHEN YOU'RE BACK
 
