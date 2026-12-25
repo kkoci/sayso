@@ -19,7 +19,7 @@ real receipt, the update-keys, public hosting and judge mode, and the `disableUp
 - `phala@1.2.8` still starts, and `os-images` still lists `dstack-0.6.6` with the same hash
   (`5aa762ee…0250ec`). `dstack-0.6.7` is now listed too.
 
-**Enforcer on Phala, 25 Dec** (steps 1–5 below are done; step 6's files are written, the commands not run):
+**Enforcer on Phala, 25 Dec** (steps 1–6 below are done; step 7 is prepared, not sent):
 
 - CVM `73184d89-2516-42ab-8a3e-790212181dc8`, `tdx.small` on prod5 (US-WEST-1), `dstack-0.6.6`.
 - App id (= `DstackApp` on Base): `0xd908416217641a305f8f19f727303fd062d61167`.
@@ -35,7 +35,21 @@ real receipt, the update-keys, public hosting and judge mode, and the `disableUp
   upgrades are not yet disabled. Both `/keys` signature chains recover the KMS root
   `02a335ae…7af721` from `kms_root_k256`. The logs say "caught up with the chain" (0 payments, 0 stops).
 - Update keys: `out/phase4/update-keys-spending.json` and `update-keys-control.json` (key 1 = enclave
-  spend `b7764e11…9f8a` / control `2c0476fa…05fa`). Not applied yet.
+  spend `b7764e11…9f8a` / control `2c0476fa…05fa`). **Applied.** `check-account-keys.ts` confirms on
+  testnet that SPENDING and CONTROL each have key 0 (the owner's, unchanged) and key 1 (the enclave's,
+  as in `/keys`), threshold 1.
+- The keys came from the Browser Wallet as text. `scripts/make-export-files.ts` turns each one into an
+  `<address>.export` file for concordium-client, after checking it against key 0 on chain. The owner
+  runs it; it never prints a key.
+
+**Agent badge, 25 Dec** (step 7: prepared, not sent):
+
+- Card: public gist `https://gist.github.com/kkoci/2e4b34c6cc537069b1a75cf5e69425cf`, revision
+  `277a09354dd8789238a3cfff5433ab6ba24d37ab`. Pinned URL:
+  `https://gist.githubusercontent.com/kkoci/2e4b34c6cc537069b1a75cf5e69425cf/raw/277a09354dd8789238a3cfff5433ab6ba24d37ab/card.json`
+  serves `out/badge/card.json` byte for byte (798 bytes, sha256 `6089b8b3…15927`).
+- `register` on `<12802,0>` from PRINCIPAL succeeds in a node dry run: 2365 execution energy, 2742
+  in total, about 38.9 testnet CCD at today's rates (the 2 Dec estimate of 19 CCD is out of date).
 
 ## WHEN YOU'RE BACK
 
