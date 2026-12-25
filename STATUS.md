@@ -19,7 +19,7 @@ real receipt, the update-keys, public hosting and judge mode, and the `disableUp
 - `phala@1.2.8` still starts, and `os-images` still lists `dstack-0.6.6` with the same hash
   (`5aa762ee…0250ec`). `dstack-0.6.7` is now listed too.
 
-**Enforcer on Phala, 25 Dec** (steps 1–6 below are done; step 7 is prepared, not sent):
+**Enforcer on Phala, 25 Dec** (steps 1–7 below are done):
 
 - CVM `73184d89-2516-42ab-8a3e-790212181dc8`, `tdx.small` on prod5 (US-WEST-1), `dstack-0.6.6`.
 - App id (= `DstackApp` on Base): `0xd908416217641a305f8f19f727303fd062d61167`.
@@ -42,7 +42,13 @@ real receipt, the update-keys, public hosting and judge mode, and the `disableUp
   `<address>.export` file for concordium-client, after checking it against key 0 on chain. The owner
   runs it; it never prints a key.
 
-**Agent badge, 25 Dec** (step 7: prepared, not sent):
+**Agent badge, 25 Dec** (step 7: done):
+
+- Registered: transaction `384ac920d1da89e0a9712f0545b8b5309dddedfe659ffe61f33443509d4c2451`
+  (finalized, fee 38.915974 CCD, 2742 energy, as in the dry run). Token 2350 on `<12802,0>`.
+- Badge id: `SAYSO_AGENT_BADGE=ccd:4221332d34e1694168c2a0c0b3fd0f27/cis-2:JyP9UknaLA4smoco4jGtW`.
+  The verifier's `checkBadge` passes: Active, owner PRINCIPAL, and the metadata hash
+  `6089b8b3…15927` equals `card.json`.
 
 - Card: public gist `https://gist.github.com/kkoci/2e4b34c6cc537069b1a75cf5e69425cf`, revision
   `277a09354dd8789238a3cfff5433ab6ba24d37ab`. Pinned URL:
