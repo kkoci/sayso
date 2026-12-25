@@ -1,5 +1,16 @@
 # Sayso
 
+## After the hackathon
+
+The hackathon has ended. The submitted version is tagged `submission-9dec`. Still not live:
+
+- The payment service (enforcer) is not deployed to Phala. The compose file still has a placeholder
+  instead of the image digest.
+- No purchase has been paid on testnet through the app, so no real receipt exists.
+- Hosting and judge mode are not deployed. There is no public URL, and the judge link below is still
+  a placeholder.
+- The `DstackApp` lock (`disableUpgrades()`) has not been run, because nothing has been deployed.
+
 ## Status at submission (9 Dec)
 
 What is real today, and what isn't:
@@ -72,9 +83,9 @@ With the Concordium Browser Wallet on testnet, start at `/` instead and do every
   receipt bundles its agent card and checks the card's hash and the owner at the purchase's block.
 - **`signMessage`:** the permission, Stop, "Allow this once", and the shop's signed price quotes.
 - **gRPC-web from the browser:** the receipt check reads blocks and transactions straight from a testnet node.
-- **The SDK fix:** web-sdk's `getAccountTransactionHash` leaves out the block item kind byte, so its
-  hash never matches the node's. We found it, worked around it, and prepared an upstream PR with
-  tests (`out/upstream/`); still unfixed in web-sdk 12.1.0.
+- **The SDK fix:** up to 12.1.0, web-sdk's `getAccountTransactionHash` left out the block item kind
+  byte, so its hash never matched the node's. We found it and worked around it. It is fixed upstream
+  in web-sdk 12.1.1 (11 Dec). This repo still pins 12.0.2 and keeps the workaround.
 
 ## About this repo
 
@@ -145,7 +156,7 @@ pnpm verify check-payment --receipt r.json
 - Expiry is checked against chain time, not the host clock. The enforcer reads "now" from the slot
   time of the last finalized Concordium block; the TDX host controls the guest's clock.
 - Until locked, allowed-code changes are public on Base: every compose hash the `DstackApp` owner
-  adds or removes is a Base event, and until `disableUpgrades()` (Mon 7 Dec, after the final build)
+  adds or removes is a Base event, and until `disableUpgrades()` (after the final build)
   the owner could also change the contract's rules, which would be public too.
 - Hard caps: at most 100 CCD per purchase (Allow this once can't lift it), `pay_to` must be the
   configured SHOP account.

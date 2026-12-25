@@ -49,7 +49,7 @@ run (with the `!` prefix in the Claude session), so no key ever passes through C
 
 1. A **fresh** EVM wallet (you said you'd make one). Fund it with about **0.002 ETH on Base
    mainnet**. The CLI refuses to deploy below 0.001 ETH; each transaction costs a fraction of a cent.
-2. Foundry's `cast`, for `disableUpgrades()` (step 7, Mon 7 Dec) and manual `addComposeHash` (Windows: install Foundry
+2. Foundry's `cast`, for `disableUpgrades()` (step 7, after the final build) and manual `addComposeHash` (Windows: install Foundry
    in WSL, or use `foundryup` from Git Bash; `cast --version` must work). `cast send --interactive`
    asks for the key without echoing it.
 3. `npx phala@1.2.8 login`.
@@ -170,10 +170,10 @@ To block rollback to the old code afterwards: `cast send 0x<app_id> "removeCompo
 Phala's docs say keys derive from `app_id`, not from the compose hash, so the spend and control keys
 should be the same after the update. STOP 5 checks that.
 
-## 7. CHANGED (2 Dec): lock after the final build, Mon 7 Dec: `disableUpgrades()` (you run this)
+## 7. CHANGED (2 Dec): lock after the final build: `disableUpgrades()` (you run this)
 
 Moved out of the deploy steps. Don't lock on deploy day: the code will still change this week, and
-each new build goes through step 6. Run this once, on **Mon 7 Dec, after the final build** is
+each new build goes through step 6. Run this once, **after the final build** is
 deployed and checked.
 
 Until this is called, the owner can replace the `DstackApp` logic itself, not just the list. Every
@@ -194,7 +194,7 @@ updates through Phala's `--prepare-only` / `--commit` flow.
 ## Trust assumptions this adds (for the README)
 
 - **DstackApp owner** (your fresh wallet) can allow new code. Every change is a public Base event.
-  Until `disableUpgrades()` (step 7, Mon 7 Dec) it can also change the contract's rules; after it, it can't.
+  Until `disableUpgrades()` (step 7, after the final build) it can also change the contract's rules; after it, it can't.
 - **Phala's KmsAuth owner** (`0x3926…a663`) can upgrade `KmsAuth`, the contract the KMS asks at
   boot. `disableUpgrades()` on our app doesn't constrain that.
 - **Phala's KMS** (attested; quote published in `kmsInfo()`) derives the keys.

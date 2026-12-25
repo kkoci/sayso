@@ -1,5 +1,12 @@
 # Status (4 Dec 2026)
 
+## After the hackathon
+
+The hackathon has ended. The submitted version is tagged `submission-9dec`. The steps below were
+written on 4 Dec, and these are still not live: the enforcer on Phala (the compose file still has the
+`__ENFORCER_DIGEST__` placeholder), a paid testnet purchase and a real receipt, the
+update-keys, public hosting and judge mode, and the `disableUpgrades()` lock.
+
 ## WHEN YOU'RE BACK
 
 Your steps, one at a time, in order. Git Bash at the repo root unless a step says otherwise. Each
@@ -107,14 +114,14 @@ explains it needs the owner's wallet → Not this time → Receipt: five green r
 the price: one red row → Put it back → Stop my agent: "Stopped at …". Then `/judge` again in that
 profile says Continue; the pool count went down by one.
 
-**Mon 7 Dec, last:** lock after the final build (`disableUpgrades()`, runbook step 7, MORNING "FINAL").
+**Last, after the final build:** lock (`disableUpgrades()`, runbook step 7, MORNING "FINAL").
 
 ## Summary
 
 1. **New this run (4 Dec):** a public host plan (Render, one Docker service for the app and the shop;
    only the enforcer is on Phala), judge mode at `/judge` (no wallet, a pool you pre-sign), bring your
    own wallet at `/`, the age-proof check served by the hosted server, the model's spend guard with a
-   labelled scripted fallback, the README for judges, and the SDK PR refreshed.
+   labelled scripted fallback, and the README for judges.
 2. **Prepared for you:** the deploy wallet (address above), the enforcer image built locally, the
    compose file with the real accounts (digest is the one placeholder), `enforcer.env` with a fresh
    token, dstack-0.6.6 picked.
@@ -122,8 +129,8 @@ profile says Continue; the pool count went down by one.
    firmware measurements; key-version retirement. After an enforcer restart, pool permissions over-count
    each other (shared 48 h window): judges could see more spent and be refused sooner; nothing extra
    can be paid.
-4. **SDK bug:** still in web-sdk 12.1.0 and on `main`. Issue #728 and PR #729 (3 Dec, someone else)
-   fix V0 only; ours fixes V0 and V1 with a real testnet hash test. Commands in `out/upstream/PR.md`.
+4. **SDK bug:** fixed upstream in web-sdk 12.1.1 (11 Dec), for V0 and V1. This repo still pins
+   12.0.2 and keeps the workaround.
 5. 201 tests pass (1 live test skipped by default), typecheck and lint clean. Nothing broadcast,
    deployed or pushed; no wallet file opened; no key, API key or token printed.
 
