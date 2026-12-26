@@ -1,0 +1,17 @@
+{
+  "what": "Check 10d evidence for first-real-receipt.json: the compose hash that paid was on the app's allow-list (its DstackApp contract on Base mainnet) at the payment's time.",
+  "receipt": "5734f169367a2512e61be1fc2f6ca4eb349b58eb6e1f671cfc9e182583f55b80",
+  "payment_tx": "1fd1b4001da3432994e1ffe2ed44001e83635deca52a5e2f6c88c13fbcdceef7",
+  "chain": "Base mainnet",
+  "chain_id": 8453,
+  "contract": "0xd908416217641a305f8f19f727303fd062d61167",
+  "compose_hash": "489b82c40fc8f541f50e28a66ecca6d73e09910351afdebda27c418d5ea0aa39",
+  "allowed_at_block": 75274356,
+  "allowed_since": {
+    "block": 75194353,
+    "tx": "0xbdfbadb79e0cadc5a4a579086d137a601c138e9f02fefea1b98ec9c8759520d7",
+    "event": "ComposeHashAdded(bytes32)"
+  },
+  "checked_with": "verifier check-payment, 2026-12-26: [ok] 10d: app 0xd908416217641a305f8f19f727303fd062d61167 allowed compose hash 489b82c40fc8… at Base block 75274356, the payment's time",
+  "note": "Public Base nodes keep only recent state. Once block 75274356 is pruned, check 10d may say \"Couldn't check\" for this receipt; an archive node (or the ComposeHashAdded event above) still shows it."
+}

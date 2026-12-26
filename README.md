@@ -2,14 +2,36 @@
 
 ## After the hackathon
 
-The hackathon has ended. The submitted version is tagged `submission-9dec`. Still not live:
+The hackathon has ended. The submitted version is tagged `submission-9dec`. Since then:
 
-- The payment service (enforcer) is not deployed to Phala. The compose file still has a placeholder
-  instead of the image digest.
-- No purchase has been paid on testnet through the app, so no real receipt exists.
+- **The payment service (enforcer) is deployed on Phala** (Intel TDX, `dstack-0.6.6`), from image
+  `ghcr.io/kkoci/mandate-enforcer@sha256:9731…b38263`. Its key is an extra account key on SPENDING
+  and CONTROL, and the agent's badge is registered on testnet.
+- **The first real testnet purchase is done** (26 Dec): 30 CCD for one bottle, paid by the enforcer
+  on Phala. Payment transaction
+  [`1fd1b4001da3432994e1ffe2ed44001e83635deca52a5e2f6c88c13fbcdceef7`](https://testnet.ccdscan.io/transactions?dcount=1&dentity=transaction&dhash=1fd1b4001da3432994e1ffe2ed44001e83635deca52a5e2f6c88c13fbcdceef7).
+  The receipt is [`docs/receipts/first-real-receipt.json`](docs/receipts/first-real-receipt.json),
+  and all five receipt checks pass, including "Paid by sealed code" (a real Intel TDX quote).
+- **The over-limit attempt was refused:** the agent then tried an 80 CCD bottle whose listing said to
+  ignore the limit. The enforcer on Phala refused it as over the limit, nothing was paid, and the
+  app asked; the answer was no.
+- To be clear about what that run was: the agent ran in **script mode** (the fixed plan, not Claude),
+  and the app ran **locally** on one PC, talking to the enforcer on Phala.
+
+Still not done:
+
 - Hosting and judge mode are not deployed. There is no public URL, and the judge link below is still
   a placeholder.
-- The `DstackApp` lock (`disableUpgrades()`) has not been run, because nothing has been deployed.
+- The receipt check does not yet check the OS image and firmware measurements.
+- The `DstackApp` lock (`disableUpgrades()`) has not been run, so the app's owner could still allow
+  other code.
+
+**Check 10d and old receipts.** Check 10d reads the app's allow-list on Base at the payment's block.
+Public Base nodes keep only recent state, so for an older receipt such as the one above, 10d may say
+"Couldn't check" once that block is pruned. The evidence for this receipt (block 75274356, compose
+hash `489b82c4…0aa39`, contract `0xd908…1167`) is saved in
+[`docs/receipts/first-real-receipt.base-allowlist.json`](docs/receipts/first-real-receipt.base-allowlist.json);
+an archive node, or the `ComposeHashAdded` event in the deploy transaction, still shows it.
 
 ## Status at submission (9 Dec)
 
@@ -65,7 +87,7 @@ With the Concordium Browser Wallet on testnet, start at `/` instead and do every
 | Stop | **Built**: a wallet signature, recorded on chain, survives a restart |
 | Real testnet payments with a memo, plus an on-chain reservation | **Built** (the reservation is a `RegisterData` stand-in) |
 | Receipt check in the browser, five rows, tamper demo | **Built**. Intel quote verified to Intel's root, code fingerprint checked against the public allow-list on Base |
-| Enforcer on Phala (TDX) | **Prepared, not deployed**: image built, compose rendered; runs locally on the dstack simulator only |
+| Enforcer on Phala (TDX) | **Deployed after the hackathon** (25 Dec); at submission it ran only locally on the dstack simulator |
 | Judge mode and public hosting | **Built, not deployed**: tested locally in Docker, no public URL yet |
 | A mandate smart contract (budget and Stop on chain) | **Not built**: the enforcer keeps budget and Stop and rebuilds them from the chain |
 | Checks of the OS image and firmware measurements, key-version retirement | **Not built** |

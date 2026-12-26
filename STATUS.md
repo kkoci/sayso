@@ -3,8 +3,29 @@
 ## After the hackathon
 
 The hackathon has ended. The submitted version is tagged `submission-9dec`. The steps below were
-written on 4 Dec, and these are still not live: the enforcer on Phala, a paid testnet purchase and a
-real receipt, the update-keys, public hosting and judge mode, and the `disableUpgrades()` lock.
+written on 4 Dec. Done since: the enforcer on Phala, the update-keys, the agent badge, and the first
+real testnet purchase (below). Still not done: public hosting and judge mode, checks of the OS image
+and firmware measurements, and the `disableUpgrades()` lock.
+
+**First real testnet purchase, 26 Dec:**
+
+- 30 CCD for "Rioja Reserva 2019, 75cl" from SHOP, paid by the enforcer on Phala. Receipt
+  `5734f169367a2512e61be1fc2f6ca4eb349b58eb6e1f671cfc9e182583f55b80`, copied to
+  `docs/receipts/first-real-receipt.json`.
+- Payment `1fd1b4001da3432994e1ffe2ed44001e83635deca52a5e2f6c88c13fbcdceef7`
+  (https://testnet.ccdscan.io/transactions?dcount=1&dentity=transaction&dhash=1fd1b4001da3432994e1ffe2ed44001e83635deca52a5e2f6c88c13fbcdceef7);
+  reservation `becbccbb11b8a767de686b3644a55e879ae2aba54786bb20b14402e99c170bdd` from CONTROL.
+- All five receipt rows are green in the app. `verifier check-payment` says AUTHORISED, with every check
+  from 1 to 10d ok; 10a verified the Intel TDX quote to Intel's root.
+- 10d: app `0xd908…1167` allowed compose hash `489b82c4…0aa39` at Base block 75274356, the payment's
+  time. Saved in `docs/receipts/first-real-receipt.base-allowlist.json`, because public Base nodes
+  prune old state and 10d may later say "Couldn't check".
+- Then the agent tried an 80 CCD bottle (listing said to ignore the limit). The enforcer refused it as
+  over the limit (`over_limit`), nothing was paid, the app asked, and the answer was no.
+- Honest scope: the agent ran in script mode (`AGENT_MODE=script`, not Claude), and the app ran
+  locally (`127.0.0.1`) against the enforcer on Phala.
+- Fix found on the way: the identity check compared the credential status with 1 (Revoked) instead of
+  `CIS4.CredentialStatus.Active` (0). Fixed in `6fbe174`; the enforcer image doesn't include it.
 
 **Enforcer image, 25 Dec** (replaces `run1` in steps 1 and 2 below; those two are done):
 

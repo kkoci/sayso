@@ -168,7 +168,7 @@ function plainText(key: GroupKey, r: SpikeReceipt, all: CheckResult[]): string {
     case 'limit':
       if (r.over_limit_approval) return `Over the limit, you approved it once. ${money(r.quote.amount)} against a ${money(m.cap)} limit.`;
       return `${money(r.quote.amount)} of a ${money(m.cap)} limit. ${cap(m.categories[0] ?? '')} only. Before ${hhmm(m.expiry) === '23:59' ? 'midnight' : hhmm(m.expiry)}.`;
-    case 'sealed': return 'The payment key lives in locked hardware the agent cannot touch. It signed this payment and nothing else.';
+    case 'sealed': return 'The payment key lives in locked hardware the agent cannot touch. It signed this payment.';
   }
 }
 const COUNTRY: Record<string, string> = { GB: 'the UK', US: 'the US', NL: 'the Netherlands' };
