@@ -27,6 +27,29 @@ and firmware measurements, and the `disableUpgrades()` lock.
 - Fix found on the way: the identity check compared the credential status with 1 (Revoked) instead of
   `CIS4.CredentialStatus.Active` (0). Fixed in `6fbe174`; the enforcer image doesn't include it.
 
+**Enforcer doesn't check the mandate signature, found 2 Jan (fixed on a branch, NOT deployed):**
+
+- In the deployed enforcer (image `9731…b38263`, compose hash `489b82c4…0aa39`), `runPurchase` never
+  verified `mandateSignature` and accepted any `principal_account`. The bearer token was the only
+  gate: a token holder could have it pay under a self-written mandate, within the hard caps (100 CCD,
+  SHOP only). The receipt check catches that afterwards (check 1), not before. Stop likewise accepted
+  a mandate naming any principal, signed by that principal, and recorded it on chain from CONTROL.
+- Fix on branch `enforcer-pin-principal`: `MANDATE_PRINCIPAL` is written literally in the compose file
+  (measured, not an encrypted env var). Before any budget, signing or broadcast step, dry runs
+  included, the enforcer refuses a mandate naming another principal (422), a missing signature (400),
+  and a signature that doesn't verify over the mandate id against the principal's keys on chain
+  (403). "Allow this once" and Stop use the same pinned account. With `MANDATE_PRINCIPAL` unset it
+  refuses to pay or stop (500).
+- Tests written first. They failed before the fix: missing signature, wrong signer, self-signed
+  mandate naming another principal, new nonce without a signature (and with the old one's), Stop for
+  another principal, `MANDATE_PRINCIPAL` unset. "Over-limit approval by another account" already
+  passed, because the old code checked the approval against the mandate's own principal; it's kept
+  as a regression test.
+- To deploy (not done): build and push a new image, render the compose file with
+  `--principal 3kjLFEfFtBQo57F2qy9MxQdJ7LjaRC8oVagNDCLhSzbho3PGQW`, add its compose hash to the
+  `DstackApp` allow-list and upgrade the CVM, then sign new mandates whose `allowed_code` lists the new
+  compose hash. `out/phase5/docker-compose.yml` (the deployed one) is unchanged.
+
 **Enforcer image, 25 Dec** (replaces `run1` in steps 1 and 2 below; those two are done):
 
 - Built from commit `7324500502bc8ccf26deede25c2447308f1693db` as `ghcr.io/kkoci/mandate-enforcer:run2`.

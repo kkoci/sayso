@@ -30,6 +30,7 @@ export async function harness(opts: {
   process.env.MANDATE_SPENDING = SAMPLE_ACCOUNTS.spending;
   process.env.MANDATE_CONTROL = SAMPLE_ACCOUNTS.control;
   process.env.MANDATE_SHOP = SAMPLE_ACCOUNTS.shop;
+  process.env.MANDATE_PRINCIPAL = SAMPLE_ACCOUNTS.principal;
   const w = await sampleWorld();
 
   // The enforcer, its real code.

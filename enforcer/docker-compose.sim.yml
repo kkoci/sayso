@@ -23,6 +23,7 @@ services:
       MANDATE_SPENDING: ${MANDATE_SPENDING:-}
       MANDATE_CONTROL: ${MANDATE_CONTROL:-}
       MANDATE_SHOP: ${MANDATE_SHOP:-}
+      MANDATE_PRINCIPAL: ${MANDATE_PRINCIPAL:-}
     volumes:
       - dstack-socket:/var/run/dstack
     ports:

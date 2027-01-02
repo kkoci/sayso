@@ -1,5 +1,8 @@
-// POST /spike/purchase {mandate, quote, quoteSignature}   (bearer token, phase 4)
+// POST /spike/purchase {mandate, quote, quoteSignature, mandateSignature}   (bearer token, phase 4)
 //
+// 0. the mandate must name the principal pinned in the compose file (MANDATE_PRINCIPAL), and
+//    mandateSignature must be that account's wallet signature over mandate_id, under its keys on
+//    chain. Checked first, before any budget, signing or broadcast step, dry runs included.
 // 1. verify the quote signature against SHOP's on-chain keys; check the quote names this mandate
 //    and fits it; run-1 hard caps (<= 1 CCD, pay_to == SHOP)
 // 2. build the purchase record and purchase_id
@@ -48,6 +51,32 @@ export interface PurchaseConfig {
   spending: string;
   control: string;
   shop: string;
+  /** The one principal this enforcer pays for (MANDATE_PRINCIPAL). Written literally in the compose
+   *  file, so it is covered by the compose hash the attestation measures. */
+  principal: string;
+}
+
+/** The enforcer's config, from the measured compose file. Empty strings when a value is not set. */
+export function purchaseConfig(): PurchaseConfig {
+  return {
+    spending: process.env.MANDATE_SPENDING ?? '', control: process.env.MANDATE_CONTROL ?? '',
+    shop: process.env.MANDATE_SHOP ?? '', principal: process.env.MANDATE_PRINCIPAL ?? '',
+  };
+}
+
+/**
+ * The mandate names the pinned principal, and `signature` is that account's wallet signature over
+ * mandate_id under its keys on chain. Returns the principal's account info, for the approval check.
+ */
+export async function checkPrincipal(mandate: Mandate, mid: string, signature: unknown, principal: string, chain: Pick<PurchaseChain, 'accountInfo'>): Promise<AccountInfo> {
+  if (!principal) throw new PurchaseError(500, 'MANDATE_PRINCIPAL must be set');
+  if (mandate.principal_account !== principal) throw new PurchaseError(422, "mandate names a different principal than this enforcer's");
+  if (!signature || typeof signature !== 'object') throw new PurchaseError(400, 'mandate signature missing: the principal must sign the mandate id');
+  const info = await chain.accountInfo(principal);
+  if (!(await signedByPrincipal(idSignMessage(mid), signature as AccountTransactionSignature, info))) {
+    throw new PurchaseError(403, "mandate signature does not verify against the principal account's on-chain keys");
+  }
+  return info;
 }
 
 export interface PurchaseChain {
@@ -166,6 +195,10 @@ export async function runPurchase(
   }
   const agentCard = checkAgentCard(body.agentCard);
 
+  // Before anything else: this enforcer's one principal, and their signature over this mandate.
+  const mid = mandateId(mandate);
+  const principalInfo = await checkPrincipal(mandate, mid, body.mandateSignature, cfg.principal, chain);
+
   // The mandate must name this enforcer and these accounts.
   if (mandate.spending_account !== cfg.spending) throw new PurchaseError(422, 'mandate names a different spending account');
   if (mandate.enforcer.control_account !== cfg.control) throw new PurchaseError(422, 'mandate names a different control account');
@@ -177,7 +210,6 @@ export async function runPurchase(
   if (BigInt(quote.amount) > MAX_MICRO_CCD) throw new PurchaseError(422, `hard cap: amount must be at most ${MAX_MICRO_CCD} microCCD`);
   if (quote.pay_to !== cfg.shop) throw new PurchaseError(422, 'hard cap: pay_to must be SHOP');
 
-  const mid = mandateId(mandate);
   // Revoked mandates get no new reservations (spec "Revocation: the one rule").
   if (d.revocations.get(mid)) throw new PurchaseError(403, 'mandate revoked: the principal stopped this permission');
   // Expiry is checked against chain time, not the host clock.
@@ -207,7 +239,6 @@ export async function runPurchase(
   // "Allow this once": the principal's signature over this exact quote id and amount.
   let approved = false;
   if (overLimit.length && body.overLimitApproval) {
-    const principalInfo = await chain.accountInfo(mandate.principal_account);
     if (!(await signedByPrincipal(approvalMessage(qid, quote.amount), body.overLimitApproval, principalInfo))) {
       throw new PurchaseError(403, 'over-limit approval is not the principal\'s signature for this quote and amount');
     }
@@ -294,7 +325,7 @@ export async function runPurchase(
   const receipt: SpikeReceipt = {
     v: 1,
     mandate,
-    mandate_signature: body.mandateSignature ?? '',
+    mandate_signature: body.mandateSignature as SpikeReceipt['mandate_signature'],
     identity_proof: body.identityProof ?? null,
     quote,
     quote_signature: quoteSignature as SpikeReceipt['quote_signature'],
@@ -323,7 +354,8 @@ async function sendAndCheck(chain: PurchaseChain, tx: BuiltTx, what: string) {
 
 /**
  * Mount POST /spike/purchase, POST /revoke and GET /mandates/:id.
- * Config from env: MANDATE_SPENDING, MANDATE_CONTROL, MANDATE_SHOP.
+ * Config from env, set literally in the compose file: MANDATE_SPENDING, MANDATE_CONTROL, MANDATE_SHOP,
+ * MANDATE_PRINCIPAL.
  */
 export function registerPurchaseRoute(
   app: Hono, d: AppDeps, chain: PurchaseChain = grpcPurchaseChain(),
@@ -362,10 +394,14 @@ export function registerPurchaseRoute(
     if (!body?.signature || typeof body.signature !== 'object') return c.json({ error: 'signature missing' }, 400);
     const m = body.mandate as Mandate;
     const mid = mandateId(m);
+    const { principal } = purchaseConfig();
+    if (!principal) return c.json({ error: 'MANDATE_PRINCIPAL must be set' }, 500);
+    // Only the pinned principal's mandates can be stopped, and only with that account's keys.
+    if (m.principal_account !== principal) return c.json({ error: "mandate names a different principal than this enforcer's" }, 422);
     try {
-      const info = await chain.accountInfo(m.principal_account);
+      const info = await chain.accountInfo(principal);
       const already = policy.revocations.get(mid);
-      const r = await policy.revocations.revoke(mid, m.principal_account, body.signature, info, await chain.chainTime());
+      const r = await policy.revocations.revoke(mid, principal, body.signature, info, await chain.chainTime());
       // Record it on chain from CONTROL, so a restart can't undo it (recover.ts reads it back).
       let recorded: string | null = r.tx ?? null;
       if (!already && chain.broadcaster.isEnabled) try {
@@ -394,8 +430,8 @@ export function registerPurchaseRoute(
 
   app.post('/spike/purchase', async (c) => {
     if (!bearerOk(c.req.header('authorization'), d.token)) return c.json({ error: 'unauthorised' }, 401);
-    const cfg = { spending: process.env.MANDATE_SPENDING ?? '', control: process.env.MANDATE_CONTROL ?? '', shop: process.env.MANDATE_SHOP ?? '' };
-    if (!cfg.spending || !cfg.control || !cfg.shop) return c.json({ error: 'MANDATE_SPENDING, MANDATE_CONTROL and MANDATE_SHOP must be set' }, 500);
+    const cfg = purchaseConfig();
+    if (!cfg.spending || !cfg.control || !cfg.shop || !cfg.principal) return c.json({ error: 'MANDATE_SPENDING, MANDATE_CONTROL, MANDATE_SHOP and MANDATE_PRINCIPAL must be set' }, 500);
     if (!policy.sync.ready) return c.json(notReady(), 503);
     if (inFlight) return c.json({ error: 'a purchase is already in flight' }, 409);
     inFlight = true;
