@@ -60,6 +60,25 @@ and firmware measurements, and the `disableUpgrades()` lock.
 - Errors and logs: leak tests, written first, found four leaks, all fixed with `redact`: a non-JSON
   body (the parser quoted it), a chain error quoting the request, a validation error naming an
   attacker-chosen field, and a failed Stop record logging the node's error.
+- Review fixes (tests first; every new test failed before its fix):
+  - A payment that may have landed is never paid twice: the purchase is marked used and its budget
+    kept right before the payment send is attempted, and neither is released after that, even when
+    the send call throws or finalization times out. A retry of the same quote or the same over-limit
+    approval gets 409. The tests check that exactly one payment reaches the chain.
+  - Stop races: Stop is re-checked right before the reservation send and right before the payment
+    send, with no await between the check and the send call. If stopped, the signed payment is
+    discarded and the budget released. A Stop after the payment send started answers with
+    `payment_in_flight` (purchase id and tx hash). Both timings are tested.
+  - dstack errors carry a fixed message, never any of the response (a truncated GetKey response with
+    the seed reached the fatal log before; a test runs `main.ts` against a fake agent to check).
+  - `/mandates/status`, `/revoke` and `/spike/purchase` say only "catching up with the chain; try
+    again shortly" while syncing; the reason stays in the (redacted) log.
+  - Three weak tests fixed and mutation-checked (each protected check removed: the test failed;
+    restored: it passed): the shop signature test now has a valid principal signature; the
+    concurrency tests count payments signed and sent, and two simultaneous requests for the same
+    approved purchase give one payment; the stranger-Stop test checks that CONTROL signed and sent
+    nothing.
+  - README: the enforcer trusts one Concordium node for account keys, chain time and history.
 - To deploy (not done): build and push a new image, render the compose file with
   `--principal 3kjLFEfFtBQo57F2qy9MxQdJ7LjaRC8oVagNDCLhSzbho3PGQW`, add its compose hash to the
   `DstackApp` allow-list and upgrade the CVM, then sign new mandates whose `allowed_code` lists the new

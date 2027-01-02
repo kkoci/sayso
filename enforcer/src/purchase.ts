@@ -161,12 +161,14 @@ export interface PurchaseResult {
 export interface PolicyState {
   budget: Budget;
   revocations: Revocations;
+  /** Per mandate: the payment whose send was attempted and not yet seen final. Stop reports it. */
+  paymentsInFlight: Map<string, { purchase_id: string; tx_hash: string }>;
   /** False until recovery from the chain has caught up (recover.ts). Purchases, Stop and status wait for it. */
   sync: { ready: boolean; reason?: string };
 }
 
 export function newPolicy(ready = true): PolicyState {
-  return { budget: new Budget(), revocations: new Revocations(), sync: { ready } };
+  return { budget: new Budget(), revocations: new Revocations(), paymentsInFlight: new Map(), sync: { ready } };
 }
 
 export interface PurchaseBody {
@@ -228,6 +230,13 @@ export async function runPurchase(
 
   // Revoked mandates get no new reservations (spec "Revocation: the one rule").
   if (d.revocations.get(mid)) throw new PurchaseError(403, 'mandate revoked: the principal stopped this permission');
+  // A purchase is paid once: a replayed quote, or a replayed over-limit approval, stops here, also
+  // when its payment was only attempted (it may have landed). Before the budget check, so a retry
+  // is told why.
+  const qid = quoteId(quote);
+  const record = buildPurchaseRecord(mandate, mid, quote, qid);
+  const pid = purchaseId(record);
+  if (d.budget.hasPaid(pid)) throw new PurchaseError(409, 'this purchase was already paid or its payment was already sent (purchase_id seen before)');
   // Expiry is checked against chain time, not the host clock.
   const t = await chain.chainTime();
   const w = windowOf(mandate);
@@ -241,16 +250,11 @@ export async function runPurchase(
     throw new PurchaseError(422, `quote does not fit mandate: ${overLimit.map((p) => `${p.field}: ${p.reason}`).join('; ')}`);
   }
 
-  const qid = quoteId(quote);
   const shopInfo = await chain.accountInfo(quote.merchant);
   if (!(await verifyQuoteSignature(qid, quoteSignature, shopInfo))) {
     throw new PurchaseError(403, "quote signature does not verify against the shop account's on-chain keys");
   }
 
-  const record = buildPurchaseRecord(mandate, mid, quote, qid);
-  const pid = purchaseId(record);
-  // A purchase is paid once: a replayed quote, or a replayed over-limit approval, stops here.
-  if (d.budget.hasPaid(pid)) throw new PurchaseError(409, 'this purchase was already paid (purchase_id seen before)');
 
   // "Allow this once": the principal's signature over this exact quote id and amount.
   let approved = false;
@@ -310,31 +314,44 @@ export async function runPurchase(
     if (e instanceof BudgetError) throw new PurchaseError(422, e.message);
     throw e;
   }
-  let paymentSent = false;
+  const stopped = () => new PurchaseError(403, 'mandate revoked: the principal stopped this permission; payment NOT sent');
+  // True from the moment the payment send is attempted. After that nothing is released.
+  let paymentAttempted = false;
   let resFinal: { block: string; outcome: 'success' | 'reject' };
   let payFinal: { block: string; outcome: 'success' | 'reject' };
   let reserveMs: number;
   let payMs: number;
   try {
     const tRes0 = Date.now();
+    // Stop may have arrived while this purchase was checked and signed. Checked with no await
+    // between the check and the send call.
+    if (d.revocations.get(mid)) throw stopped();
     await sendAndCheck(chain, reservation, 'reservation');
     resFinal = await chain.broadcaster.waitFinalized(reservation.hash);
     if (resFinal.outcome !== 'success') throw new PurchaseError(502, `reservation rejected on chain (${reservation.hash}); payment NOT sent`);
     reserveMs = Date.now() - tRes0;
 
     const tPay0 = Date.now();
+    // Again right before the payment: if stopped, the signed payment is discarded (never sent).
+    // No await between this check, marking the purchase used, and the send call.
+    if (d.revocations.get(mid)) throw stopped();
+    if (d.budget.hasPaid(pid)) throw new PurchaseError(409, 'this purchase was already paid or its payment was already sent (purchase_id seen before)');
+    d.budget.markUsed(pid);
+    d.paymentsInFlight.set(mid, { purchase_id: pid, tx_hash: payment.hash });
+    paymentAttempted = true;
     await sendAndCheck(chain, payment, 'payment');
-    paymentSent = true;
     payFinal = await chain.broadcaster.waitFinalized(payment.hash);
     if (payFinal.outcome !== 'success') throw new PurchaseError(502, `payment rejected on chain (${payment.hash})`);
     payMs = Date.now() - tPay0;
   } catch (e) {
-    // Release only when the payment was never sent. A sent payment can still land until its
-    // expiry, so its reservation stays counted (spec release rule: never on a timeout).
-    if (!paymentSent) d.budget.release(mid, amount);
+    // Release only when the payment send was never attempted. Once attempted (even if the call
+    // threw or timed out) the payment may still land until its expiry, so the reservation stays
+    // counted and the purchase_id stays used (spec release rule: never on a timeout).
+    if (!paymentAttempted) d.budget.release(mid, amount);
     throw e;
   }
   d.budget.settle(mid, pid, amount);
+  if (d.paymentsInFlight.get(mid)?.purchase_id === pid) d.paymentsInFlight.delete(mid);
 
   const att = await attestPurchase(d, pid, payment.hash);
 
@@ -378,7 +395,8 @@ export function registerPurchaseRoute(
   policy: PolicyState = newPolicy(),
 ) {
   let inFlight = false;
-  const notReady = () => ({ error: `catching up with the chain: ${policy.sync.reason ?? 'not ready yet'}` });
+  // Public: a fixed message. The reason (node errors) goes to the log only, redacted (main.ts).
+  const notReady = () => ({ error: 'catching up with the chain; try again shortly' });
 
   // Budget and Stop status of a mandate. Public: a shop asks this before selling. The mandate (not
   // just its id) is needed, because payments recovered from the chain are counted by its window.
@@ -418,6 +436,8 @@ export function registerPurchaseRoute(
       const info = await chain.accountInfo(principal);
       const already = policy.revocations.get(mid);
       const r = await policy.revocations.revoke(mid, principal, body.signature, info, await chain.chainTime());
+      // Read when the Stop took effect: a payment whose send already started may still land.
+      const inFlight = policy.paymentsInFlight.get(mid) ?? null;
       // Record it on chain from CONTROL, so a restart can't undo it (recover.ts reads it back).
       let recorded: string | null = r.tx ?? null;
       if (!already && chain.broadcaster.isEnabled) try {
@@ -437,7 +457,11 @@ export function registerPurchaseRoute(
         // Stopped in memory already; only the on-chain record failed. Say so, don't hide it.
         console.error(`stop for ${mid} not recorded on chain: ${redact(e, [d.token])}`);
       }
-      return c.json({ revoked: true, mandate_id: mid, at: r.at, recorded_on_chain: recorded });
+      return c.json({
+        revoked: true, mandate_id: mid, at: r.at, recorded_on_chain: recorded,
+        payment_in_flight: inFlight,
+        ...(inFlight ? { note: 'a payment was already in flight when Stop arrived; it may still land. Nothing new will be paid.' } : {}),
+      });
     } catch (e) {
       if (e instanceof BudgetError) return c.json({ error: redact(e, [d.token]) }, 403);
       return c.json({ error: redact(e, [d.token]) }, 502);

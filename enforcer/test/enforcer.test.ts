@@ -10,7 +10,7 @@ import { KeySelfCheckError, SPEND_DOMAIN, deriveKeys } from '../src/keys.js';
 import { createApp } from '../src/server.js';
 import { InMemoryLedger, newPolicy, registerPurchaseRoute, type PolicyState, type PurchaseChain } from '../src/purchase.js';
 import { recoverHistory } from '../src/recover.js';
-import { COMPOSE_HASH, FakeLedger, SEEDS, fakeAccountInfo, fakeTransport, pub } from './fakes.js';
+import { COMPOSE_HASH, FakeLedger, SEEDS, fakeAccountInfo, fakeTransport, pub, txKind } from './fakes.js';
 
 
 const SHOP_KEY = '33'.repeat(32);
@@ -138,13 +138,16 @@ describe('routes', () => {
     expect(transport.attested.at(-1)).toBe(toHex(reportData(body.purchase_id, body.payment.tx_hash, keys.spend.publicKeyHex)));
   });
 
-  it('rejects a quote signed by a key that is not on the shop account', async () => {
-    const { app, keys } = await setup({ accountInfo: async (a) => fakeAccountInfo(a, { 0: await pub('55'.repeat(32)) }) });
+  it('rejects a quote signed by a key that is not on the shop account (the principal signature is valid)', async () => {
+    env();
+    // Only the shop's key on chain differs; the principal's is right, so only the quote check can refuse.
+    const { app, keys } = await setup({ accountInfo: async (a) => fakeAccountInfo(a, { 0: a === ACCOUNTS.shop ? await pub('55'.repeat(32)) : await keyOf(a) }) });
     const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
     const r = await app.request('/spike/purchase?dry_run=1', {
       method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ mandate, quote, quoteSignature: await signQuote(quote), mandateSignature: await signMandate(mandate) }),
     });
     expect(r.status).toBe(403);
+    expect(await r.text()).toMatch(/quote signature does not verify/);
   });
 
   it('enforces the run-1 caps and the one-in-flight rule', async () => {
@@ -217,10 +220,9 @@ describe('routes', () => {
 
 describe('budget and Stop (enforcer stand-in for the contract)', () => {
   /** A chain where broadcasting "works": every tx finalizes in its own block, and history can be read back. */
-  async function liveSetup(ledger = new FakeLedger(), policy: PolicyState = newPolicy()) {
-    const s = await setup({
-      ...ledger.purchaseChain(),
-    }, policy);
+  async function liveSetup(ledger = new FakeLedger(), policy: PolicyState = newPolicy(), over?: (pc: Partial<PurchaseChain>, ledger: FakeLedger) => Partial<PurchaseChain>) {
+    const pc = ledger.purchaseChain();
+    const s = await setup({ ...pc, ...over?.(pc, ledger) }, policy);
     return { ...s, ledger, policy };
   }
   /** "Restart": a fresh enforcer that rebuilds its state from the same chain. */
@@ -256,7 +258,8 @@ describe('budget and Stop (enforcer stand-in for the contract)', () => {
 
   it('concurrent 40 + 40 on a 50 cap: exactly one goes through', async () => {
     env();
-    const { app, keys } = await liveSetup();
+    const { app, keys, ledger } = await liveSetup();
+    const spendSigners = vi.spyOn(keys.spend, 'accountSignerInternal');
     const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
     const q1 = { ...quote, amount: '40000000', quote_nonce: '03'.repeat(16) };
     const q2 = { ...quote, amount: '40000000', quote_nonce: '04'.repeat(16) };
@@ -266,21 +269,30 @@ describe('budget and Stop (enforcer stand-in for the contract)', () => {
     expect([409, 422]).toContain(codes[1]);
     const st = await statusOf(app, mandate);
     expect(st.spent).toBe('40000000');
+    // Exactly one payment was signed and exactly one was sent.
+    expect(spendSigners).toHaveBeenCalledTimes(1);
+    expect(ledger.sent(ACCOUNTS.spending).filter((t) => t.kind === 'transferWithMemo')).toHaveLength(1);
   });
 
   it('Stop: a revocation signed by the principal blocks the next purchase; a stranger cannot stop it', async () => {
     env();
-    const { app, keys } = await liveSetup();
+    const { app, keys, ledger } = await liveSetup();
     const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
     mandate.principal_account = ACCOUNTS.principal;
     const mid = mandateId(mandate);
     const q = { ...quote, mandate_id: mid };
     const sign = (seed: string) => signMessage(AccountAddress.fromBase58(ACCOUNTS.principal), revokeMessage(mid), buildBasicAccountSigner(seed));
 
+    const controlSigners = vi.spyOn(keys.control, 'accountSignerInternal');
     const bad = await app.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate, signature: await sign('77'.repeat(32)) }) });
     expect(bad.status).toBe(403);
     const before = await statusOf(app, mandate);
     expect(before.revoked).toBeNull();
+    // Refused before CONTROL signed or sent anything, and a purchase still goes through.
+    expect(controlSigners).not.toHaveBeenCalled();
+    expect(ledger.sent(ACCOUNTS.control)).toHaveLength(0);
+    expect((await buy(app, mandate, { ...q, quote_nonce: '09'.repeat(16) })).status).toBe(200);
+    controlSigners.mockClear();
 
     const ok = await app.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate, signature: await sign(PRINCIPAL_KEY) }) });
     expect(ok.status, await ok.clone().text()).toBe(200);
@@ -439,6 +451,194 @@ describe('budget and Stop (enforcer stand-in for the contract)', () => {
       const huge = { ...barolo, amount: '100000001' };
       expect((await buyWith(app, mandate, huge, await approve(quoteId(huge), huge.amount))).status).toBe(422);
     });
+  });
+
+  describe('a payment that may have landed is never paid twice', () => {
+    /** SPENDING transfers on chain: the payments actually sent. */
+    const payments = (l: FakeLedger) => l.sent(ACCOUNTS.spending).filter((t) => t.kind === 'transferWithMemo');
+    /** A chain whose first payment lands but the call reports an error: on send, or while waiting. */
+    async function flaky(mode: 'send-throws' | 'final-timeout') {
+      let failed = false;
+      return liveSetup(new FakeLedger(), newPolicy(), (pc, ledger) => ({
+        broadcaster: {
+          isEnabled: true,
+          send: async (tx) => {
+            const h = await pc.broadcaster!.send(tx);
+            if (mode === 'send-throws' && !failed && txKind(tx) === 'transfer') { failed = true; throw new Error('connection reset by peer'); }
+            return h;
+          },
+          waitFinalized: async (h) => {
+            const isPayment = ledger.sent(ACCOUNTS.spending).some((t) => t.hash === h);
+            if (mode === 'final-timeout' && !failed && isPayment) { failed = true; throw new Error('timed out waiting for finalization'); }
+            return pc.broadcaster!.waitFinalized(h);
+          },
+        },
+      }));
+    }
+
+    for (const mode of ['send-throws', 'final-timeout'] as const) {
+      it(`${mode}: the budget stays counted, the purchase_id stays used, a retry of the same quote pays nothing`, async () => {
+        env();
+        const { app, keys, ledger } = await flaky(mode);
+        const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+        const q = { ...quote, amount: '30000000', quote_nonce: '31'.repeat(16) };
+        const r1 = await buy(app, mandate, q);
+        expect(r1.status).toBeGreaterThanOrEqual(500);
+        expect(payments(ledger)).toHaveLength(1);
+        const st = await statusOf(app, mandate);
+        expect(BigInt(st.spent) + BigInt(st.reserved)).toBe(30000000n);
+        const again = await buy(app, mandate, q);
+        expect(again.status).toBe(409);
+        // The 30 still counts: 30 + 30 on a 50 cap is refused.
+        expect((await buy(app, mandate, { ...q, quote_nonce: '32'.repeat(16) })).status).toBe(422);
+        expect(payments(ledger)).toHaveLength(1);
+      });
+
+      it(`${mode}: retrying the same over-limit approval pays nothing`, async () => {
+        env();
+        const { app, keys, ledger } = await flaky(mode);
+        const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+        const barolo: Quote = { ...quote, amount: '80000000', quote_nonce: '88'.repeat(16) };
+        const overLimitApproval = await signMessage(AccountAddress.fromBase58(ACCOUNTS.principal), approvalMessage(quoteId(barolo), barolo.amount), buildBasicAccountSigner(PRINCIPAL_KEY));
+        const send = async () => app.request('/spike/purchase', {
+          method: 'POST', headers: { authorization: `Bearer ${TOKEN}` },
+          body: JSON.stringify({ mandate, quote: barolo, quoteSignature: await signQuote(barolo), mandateSignature: await signMandate(mandate), overLimitApproval }),
+        });
+        expect((await send()).status).toBeGreaterThanOrEqual(500);
+        expect((await send()).status).toBe(409);
+        expect(payments(ledger)).toHaveLength(1);
+      });
+    }
+  });
+
+  describe('Stop racing a purchase', () => {
+    const payments = (l: FakeLedger) => l.sent(ACCOUNTS.spending).filter((t) => t.kind === 'transferWithMemo');
+    const stopSig = (mid: string) => signMessage(AccountAddress.fromBase58(ACCOUNTS.principal), revokeMessage(mid), buildBasicAccountSigner(PRINCIPAL_KEY));
+
+    it('Stop after the first checks, before the reservation is sent: nothing of the purchase is sent, budget released', async () => {
+      env();
+      const box: { app?: Awaited<ReturnType<typeof setup>>['app']; mandate?: Mandate } = {};
+      let stopped = false;
+      const s = await liveSetup(new FakeLedger(), newPolicy(), (pc) => ({
+        nextNonce: async (a) => {
+          if (a === ACCOUNTS.spending && !stopped) {
+            stopped = true;
+            const r = await box.app!.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate: box.mandate, signature: await stopSig(mandateId(box.mandate!)) }) });
+            expect(r.status).toBe(200);
+          }
+          return pc.nextNonce!(a);
+        },
+      }));
+      const { mandate, quote } = fixtures(s.keys.spend.publicKeyHex);
+      Object.assign(box, { app: s.app, mandate });
+      const r = await buy(s.app, mandate, quote);
+      expect(r.status).toBe(403);
+      expect(await r.text()).toMatch(/revoked/);
+      expect(stopped).toBe(true);
+      expect(payments(s.ledger)).toHaveLength(0);
+      // Only the STOP record went out from CONTROL: no reservation.
+      expect(s.ledger.sent(ACCOUNTS.control)).toHaveLength(1);
+      expect(await statusOf(s.app, mandate)).toMatchObject({ spent: '0', reserved: '0' });
+    });
+
+    it('Stop after the reservation is final, before the payment is sent: the signed payment is discarded, budget released', async () => {
+      env();
+      const box: { app?: Awaited<ReturnType<typeof setup>>['app']; mandate?: Mandate } = {};
+      let stopped = false;
+      const s = await liveSetup(new FakeLedger(), newPolicy(), (pc, ledger) => ({
+        broadcaster: {
+          ...pc.broadcaster!,
+          waitFinalized: async (h) => {
+            const fin = await pc.broadcaster!.waitFinalized(h);
+            if (!stopped && ledger.sent(ACCOUNTS.control).some((t) => t.hash === h)) {
+              stopped = true;
+              const r = await box.app!.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate: box.mandate, signature: await stopSig(mandateId(box.mandate!)) }) });
+              expect(r.status).toBe(200);
+            }
+            return fin;
+          },
+        },
+      }));
+      const { mandate, quote } = fixtures(s.keys.spend.publicKeyHex);
+      Object.assign(box, { app: s.app, mandate });
+      const r = await buy(s.app, mandate, quote);
+      expect(stopped).toBe(true);
+      expect(r.status).toBe(403);
+      expect(await r.text()).toMatch(/revoked/);
+      expect(payments(s.ledger)).toHaveLength(0);
+      expect(await statusOf(s.app, mandate)).toMatchObject({ spent: '0', reserved: '0' });
+    });
+
+    it('Stop after the payment send started: the Stop response says a payment was already in flight', async () => {
+      env();
+      const box: { app?: Awaited<ReturnType<typeof setup>>['app']; mandate?: Mandate } = {};
+      let stopBody: { revoked?: boolean; payment_in_flight?: { purchase_id: string; tx_hash: string } | null } | undefined;
+      const s = await liveSetup(new FakeLedger(), newPolicy(), (pc) => ({
+        broadcaster: {
+          ...pc.broadcaster!,
+          send: async (tx) => {
+            if (txKind(tx) === 'transfer' && !stopBody) {
+              const r = await box.app!.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate: box.mandate, signature: await stopSig(mandateId(box.mandate!)) }) });
+              stopBody = (await r.json()) as typeof stopBody;
+            }
+            return pc.broadcaster!.send(tx);
+          },
+        },
+      }));
+      const { mandate, quote } = fixtures(s.keys.spend.publicKeyHex);
+      Object.assign(box, { app: s.app, mandate });
+      const r = await buy(s.app, mandate, quote);
+      const body = (await r.json()) as { purchase_id: string; payment: { tx_hash: string } };
+      expect(r.status).toBe(200);
+      expect(stopBody?.revoked).toBe(true);
+      expect(stopBody?.payment_in_flight).toEqual({ purchase_id: body.purchase_id, tx_hash: body.payment.tx_hash });
+      expect(payments(s.ledger)).toHaveLength(1);
+      // And nothing after it.
+      expect((await buy(s.app, mandate, { ...quote, quote_nonce: '44'.repeat(16) })).status).toBe(403);
+    });
+
+    it('a Stop with no purchase running says no payment was in flight', async () => {
+      env();
+      const s = await liveSetup();
+      const { mandate } = fixtures(s.keys.spend.publicKeyHex);
+      const r = await s.app.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate, signature: await stopSig(mandateId(mandate)) }) });
+      expect(((await r.json()) as { payment_in_flight: unknown }).payment_in_flight).toBeNull();
+    });
+  });
+
+  it('while catching up, public endpoints give a fixed message, never the internal reason', async () => {
+    env();
+    const policy = newPolicy(false);
+    policy.sync.reason = `grpc error at node 10.0.0.7: ${'ab'.repeat(40)} internal detail`;
+    const s = await liveSetup(new FakeLedger(), policy);
+    const { mandate, quote } = fixtures(s.keys.spend.publicKeyHex);
+    const texts = [
+      await (await buy(s.app, mandate, quote)).text(),
+      await (await s.app.request('/mandates/status', { method: 'POST', body: JSON.stringify({ mandate }) })).text(),
+      await (await s.app.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate, signature: {} }) })).text(),
+    ];
+    for (const t of texts) {
+      expect(t).toBe(JSON.stringify({ error: 'catching up with the chain; try again shortly' }));
+    }
+  });
+
+  it('two simultaneous requests for the same approved over-limit purchase: one payment signed, one sent', async () => {
+    env();
+    const s = await liveSetup();
+    const spendSigners = vi.spyOn(s.keys.spend, 'accountSignerInternal');
+    const { mandate, quote } = fixtures(s.keys.spend.publicKeyHex);
+    const barolo: Quote = { ...quote, amount: '80000000', quote_nonce: '89'.repeat(16) };
+    const overLimitApproval = await signMessage(AccountAddress.fromBase58(ACCOUNTS.principal), approvalMessage(quoteId(barolo), barolo.amount), buildBasicAccountSigner(PRINCIPAL_KEY));
+    const body = JSON.stringify({ mandate, quote: barolo, quoteSignature: await signQuote(barolo), mandateSignature: await signMandate(mandate), overLimitApproval });
+    const send = () => s.app.request('/spike/purchase', { method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body });
+    const codes = (await Promise.all([send(), send()])).map((r) => r.status).sort();
+    expect(codes[0]).toBe(200);
+    expect([409]).toContain(codes[1]);
+    expect(spendSigners).toHaveBeenCalledTimes(1);
+    expect(s.ledger.sent(ACCOUNTS.spending).filter((t) => t.kind === 'transferWithMemo')).toHaveLength(1);
+    // And again later: still one.
+    expect((await send()).status).toBe(409);
+    expect(spendSigners).toHaveBeenCalledTimes(1);
   });
 
   it('carries the mandate signature and identity proof into the receipt', async () => {

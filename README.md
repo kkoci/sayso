@@ -196,7 +196,20 @@ pnpm verify check-payment --receipt r.json
 - Error responses and log lines go through `redact` (`enforcer/src/redact.ts`): the bearer token,
   long hex or base64 values (signatures, proofs) and anything quoting a signature map or an identity
   proof are removed, and the text is cut at 300 characters. A non-JSON body gets a fixed 400 (the
-  JSON parser's own message quotes the body).
+  JSON parser's own message quotes the body). Errors from the dstack client carry a fixed message
+  and the HTTP status only, never any part of the response (a GetKey response holds the key seed).
+  While catching up with the chain, public endpoints say only "catching up with the chain".
+- A payment is sent at most once. Right before its send is attempted the purchase is marked used,
+  and from then on neither it nor its budget is ever released, even if the send call fails or
+  finalization times out: the payment may still land. Over-counting is possible, under-counting not.
+- Stop is checked again right before the reservation is sent and right before the payment is sent,
+  with no wait between the check and the send. A Stop that arrives after the payment send started
+  says so in its response (`payment_in_flight`): that payment may still land, nothing new is paid.
+- **The enforcer trusts a single Concordium node** (`CONCORDIUM_NODE`, in the compose file) for
+  account keys (the principal's and the shop's signatures are checked against keys it reports),
+  chain time (expiry and windows), and payment and Stop history (the budget is rebuilt from it after
+  a restart). A lying or compromised node could make it accept a forged signature, a stale time, or
+  a short history. The receipt check in the browser reads the chain independently afterwards.
 - Expiry is checked against chain time, not the host clock. The enforcer reads "now" from the slot
   time of the last finalized Concordium block; the TDX host controls the guest's clock.
 - Until locked, allowed-code changes are public on Base: every compose hash the `DstackApp` owner

@@ -107,6 +107,33 @@ describe('signing and sending paths', () => {
     }
   });
 
+  it('Stop is re-checked right before each send, with no await between the check and the send call', () => {
+    const src = body(read('purchase.ts'), /export async function runPurchase\(/);
+    for (const what of ['reservation', 'payment']) {
+      const send = src.indexOf(`sendAndCheck(chain, ${what},`);
+      expect(send, what).toBeGreaterThan(0);
+      const check = src.lastIndexOf('if (d.revocations.get(mid)) throw stopped();', send);
+      expect(check, what).toBeGreaterThan(0);
+      // The await that waits for the send itself (after the call started) is fine.
+      const between = src.slice(check, send).replace(/\/\/.*$/gm, '').replace(/await\s*$/, '');
+      expect(between, what).not.toMatch(/\bawait\b/);
+      // Only one check per send: the previous send comes before this check.
+      if (what === 'payment') expect(src.indexOf('sendAndCheck(chain, reservation,')).toBeLessThan(check);
+    }
+    // The purchase is marked used before the payment send, and nothing is released once attempted.
+    const pay = src.indexOf('sendAndCheck(chain, payment,');
+    expect(src.lastIndexOf('d.budget.markUsed(pid)', pay)).toBeGreaterThan(src.lastIndexOf('throw stopped();', pay));
+    expect(src).toMatch(/if \(!paymentAttempted\) d\.budget\.release\(/);
+  });
+
+  it('Revocations.revoke verifies the principal signature before it records a Stop', () => {
+    const src = read('policy.ts');
+    const fn = src.slice(src.indexOf('async revoke('));
+    const verify = fn.indexOf('signedByPrincipal(revokeMessage(mandateId)');
+    expect(verify).toBeGreaterThan(0);
+    expect(verify).toBeLessThan(fn.indexOf('this.byId.set('));
+  });
+
   it('checkPrincipal refuses before it returns: principal pin, signature present, signature verified', () => {
     const src = body(read('purchase.ts'), /export async function checkPrincipal\(/);
     expect(src).toMatch(/principal_account !== principal/);
