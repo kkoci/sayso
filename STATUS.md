@@ -27,6 +27,63 @@ and firmware measurements, and the `disableUpgrades()` lock.
 - Fix found on the way: the identity check compared the credential status with 1 (Revoked) instead of
   `CIS4.CredentialStatus.Active` (0). Fixed in `6fbe174`; the enforcer image doesn't include it.
 
+**Enforcer doesn't check the mandate signature, found 2 Jan (fixed on a branch, NOT deployed):**
+
+- In the deployed enforcer (image `9731…b38263`, compose hash `489b82c4…0aa39`), `runPurchase` never
+  verified `mandateSignature` and accepted any `principal_account`. The bearer token was the only
+  gate: a token holder could have it pay under a self-written mandate, within the hard caps (100 CCD,
+  SHOP only). The receipt check catches that afterwards (check 1), not before. Stop likewise accepted
+  a mandate naming any principal, signed by that principal, and recorded it on chain from CONTROL.
+- Fix on branch `enforcer-pin-principal`: `MANDATE_PRINCIPAL` is written literally in the compose file
+  (measured, not an encrypted env var). Before any budget, signing or broadcast step, dry runs
+  included, the enforcer refuses a mandate naming another principal (422), a missing signature (400),
+  and a signature that doesn't verify over the mandate id against the principal's keys on chain
+  (403). "Allow this once" and Stop use the same pinned account. With `MANDATE_PRINCIPAL` unset it
+  refuses to pay or stop (500).
+- Tests written first. They failed before the fix: missing signature, wrong signer, self-signed
+  mandate naming another principal, new nonce without a signature (and with the old one's), Stop for
+  another principal, `MANDATE_PRINCIPAL` unset. "Over-limit approval by another account" already
+  passed, because the old code checked the approval against the mandate's own principal; it's kept
+  as a regression test.
+- Also on the branch: the enforcer refuses to start (exit 5) without a valid `MANDATE_PRINCIPAL`,
+  before it contacts dstack. The simulator compose file now requires it too.
+- Paths that sign or send (checked by `enforcer/test/paths.test.ts`, which fails on any new one):
+  1. the payment: `runPurchase` builds the SPENDING transfer (spend key) and the CONTROL reservation
+     (control key), then sends both. Its only caller is `POST /spike/purchase` (bearer token).
+     `checkPrincipal` (pinned principal + mandate signature) runs before any budget, nonce, signing
+     or sending step, dry runs included.
+  2. Stop: `POST /revoke` has CONTROL sign and send a STOP RegisterData. It moves no money. It runs
+     only after the pinned-principal check and the principal's Stop signature, not the mandate
+     signature (the Stop signature is over the mandate id too).
+  3. The builders (`buildPayment`, `buildRegisterData`) and the one sender (`Broadcaster.send`), used
+     only by 1 and 2. `EnclaveKey.signInternal` has no callers. `/attest` signs no transaction.
+- Errors and logs: leak tests, written first, found four leaks, all fixed with `redact`: a non-JSON
+  body (the parser quoted it), a chain error quoting the request, a validation error naming an
+  attacker-chosen field, and a failed Stop record logging the node's error.
+- Review fixes (tests first; every new test failed before its fix):
+  - A payment that may have landed is never paid twice: the purchase is marked used and its budget
+    kept right before the payment send is attempted, and neither is released after that, even when
+    the send call throws or finalization times out. A retry of the same quote or the same over-limit
+    approval gets 409. The tests check that exactly one payment reaches the chain.
+  - Stop races: Stop is re-checked right before the reservation send and right before the payment
+    send, with no await between the check and the send call. If stopped, the signed payment is
+    discarded and the budget released. A Stop after the payment send started answers with
+    `payment_in_flight` (purchase id and tx hash). Both timings are tested.
+  - dstack errors carry a fixed message, never any of the response (a truncated GetKey response with
+    the seed reached the fatal log before; a test runs `main.ts` against a fake agent to check).
+  - `/mandates/status`, `/revoke` and `/spike/purchase` say only "catching up with the chain; try
+    again shortly" while syncing; the reason stays in the (redacted) log.
+  - Three weak tests fixed and mutation-checked (each protected check removed: the test failed;
+    restored: it passed): the shop signature test now has a valid principal signature; the
+    concurrency tests count payments signed and sent, and two simultaneous requests for the same
+    approved purchase give one payment; the stranger-Stop test checks that CONTROL signed and sent
+    nothing.
+  - README: the enforcer trusts one Concordium node for account keys, chain time and history.
+- To deploy (not done): build and push a new image, render the compose file with
+  `--principal 3kjLFEfFtBQo57F2qy9MxQdJ7LjaRC8oVagNDCLhSzbho3PGQW`, add its compose hash to the
+  `DstackApp` allow-list and upgrade the CVM, then sign new mandates whose `allowed_code` lists the new
+  compose hash. `out/phase5/docker-compose.yml` (the deployed one) is unchanged.
+
 **Enforcer image, 25 Dec** (replaces `run1` in steps 1 and 2 below; those two are done):
 
 - Built from commit `7324500502bc8ccf26deede25c2447308f1693db` as `ghcr.io/kkoci/mandate-enforcer:run2`.

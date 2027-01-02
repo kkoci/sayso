@@ -4,7 +4,8 @@ import { AgentTooOldError, DstackV1 } from './dstack.js';
 import { deriveKeys } from './keys.js';
 import { createApp } from './server.js';
 import { grpcClient } from './concordium.js';
-import { InMemoryLedger, grpcPurchaseChain, newPolicy, registerPurchaseRoute, type PolicyState } from './purchase.js';
+import { InMemoryLedger, checkStartupConfig, grpcPurchaseChain, newPolicy, registerPurchaseRoute, type PolicyState } from './purchase.js';
+import { redact } from './redact.js';
 import { grpcHistoryChain, recoverHistory } from './recover.js';
 
 /**
@@ -32,20 +33,26 @@ async function catchUp(policy: PolicyState) {
       return;
     } catch (e) {
       policy.sync = { ready: false, reason: (e as Error).message };
-      console.error(JSON.stringify({ msg: 'not caught up yet, retrying in 10 s', reason: (e as Error).message }));
+      console.error(JSON.stringify({ msg: 'not caught up yet, retrying in 10 s', reason: redact(e, [process.env.ENFORCER_TOKEN]) }));
       await new Promise((r) => setTimeout(r, 10_000));
     }
   }
 }
 
 async function main() {
+  // First, before dstack or the network: the one principal this enforcer pays for.
+  const bad = checkStartupConfig(process.env);
+  if (bad) {
+    console.error(`FATAL: ${bad}`);
+    process.exit(5);
+  }
   const dstack = new DstackV1();
   let version;
   try {
     version = await dstack.version();
   } catch (e) {
     if (e instanceof AgentTooOldError) {
-      console.error(`FATAL: ${e.message}`);
+      console.error(`FATAL: ${redact(e, [process.env.ENFORCER_TOKEN])}`);
       process.exit(3);
     }
     throw e;
@@ -91,6 +98,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(`FATAL: ${(e as Error).message}`);
+  console.error(`FATAL: ${redact(e, [process.env.ENFORCER_TOKEN])}`);
   process.exit(1);
 });

@@ -33,8 +33,17 @@ export class Budget {
     for (const p of payments) this.paid.add(p.purchaseId);
   }
 
+  /** Paid, or its payment send was attempted (it may have landed). Either way: never again. */
   hasPaid(purchaseId: string) {
     return this.paid.has(purchaseId);
+  }
+
+  /**
+   * Right before the payment send is attempted: from here the payment may land, so the purchase_id
+   * is used for good and its reservation is never released (over-count, never under-count).
+   */
+  markUsed(purchaseId: string) {
+    this.paid.add(purchaseId);
   }
 
   /** Spent and reserved for a mandate. With its window, recovered payments inside it count too. */

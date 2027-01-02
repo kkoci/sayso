@@ -57,6 +57,12 @@ export function fakeAccountInfo(address: string, keys: Record<number, string>, t
   } as unknown as AccountInfo;
 }
 
+/** 'transfer' (a payment, with memo) or 'registerData' (a reservation or a STOP record), from the built tx. */
+export function txKind(built: BuiltTx): 'transfer' | 'registerData' | 'other' {
+  const t = (built.finalized as unknown as { payload: { type: number } }).payload.type;
+  return t === 22 ? 'transfer' : t === 21 ? 'registerData' : 'other';
+}
+
 /** An in-memory chain: one block per transaction, nonces per sender, readable as history. */
 export class FakeLedger {
   private height = 1000n;
@@ -81,6 +87,11 @@ export class FakeLedger {
         ? { hash: built.hash, time, success: true, kind: 'registerData', dataHex: hex(p.data!.data) }
         : { hash: built.hash, time, success: true, kind: 'other' };
     this.blocks.push({ height: ++this.height, time, sender, tx });
+  }
+
+  /** Every transaction on chain from `sender` (all of them when omitted), oldest first. */
+  sent(sender?: string): SentTx[] {
+    return this.blocks.filter((b) => !sender || b.sender === sender).map((b) => b.tx);
   }
 
   purchaseChain(): Partial<PurchaseChain> {

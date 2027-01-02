@@ -69,15 +69,16 @@ Record the digest (`sha256:…`). The compose file pins the image by digest, nev
 ```sh
 cd scripts
 pnpm exec tsx render-phala-compose.ts --image ghcr.io/<you>/mandate-enforcer --digest sha256:<digest> \
-  --spending <SPENDING> --control <CONTROL> --shop <SHOP> --out ../out/phase5/docker-compose.yml
+  --spending <SPENDING> --control <CONTROL> --shop <SHOP> --principal <PRINCIPAL> --out ../out/phase5/docker-compose.yml
 cd ..
 ```
 
 Done 4 Dec with `--digest-later` (image `ghcr.io/kkoci/mandate-enforcer`, real SPENDING, CONTROL and
-SHOP): `__ENFORCER_DIGEST__` is the one placeholder left. Fill it after the push with
+SHOP, before `--principal` existed): `__ENFORCER_DIGEST__` is the one placeholder left. Fill it after the push with
 `sed -i "s/__ENFORCER_DIGEST__/sha256:<digest>/" out/phase5/docker-compose.yml`.
 
-Everything that is policy is literal in that file: the three accounts, `ENFORCER_ALLOW_BROADCAST`,
+Everything that is policy is literal in that file: the four accounts (SPENDING, CONTROL, SHOP and
+the one PRINCIPAL whose signed mandates it pays for), `ENFORCER_ALLOW_BROADCAST`,
 the node address. The per-purchase hard cap (100 CCD) and "pay_to = SHOP" are in the code, so the image
 digest covers them. Only `ENFORCER_TOKEN` comes from the encrypted env. Its **name** is measured (it is in
 `allowed_envs`), its value is not, and the value is an access secret, not policy.

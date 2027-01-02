@@ -1,5 +1,8 @@
-// POST /spike/purchase {mandate, quote, quoteSignature}   (bearer token, phase 4)
+// POST /spike/purchase {mandate, quote, quoteSignature, mandateSignature}   (bearer token, phase 4)
 //
+// 0. the mandate must name the principal pinned in the compose file (MANDATE_PRINCIPAL), and
+//    mandateSignature must be that account's wallet signature over mandate_id, under its keys on
+//    chain. Checked first, before any budget, signing or broadcast step, dry runs included.
 // 1. verify the quote signature against SHOP's on-chain keys; check the quote names this mandate
 //    and fits it; run-1 hard caps (<= 1 CCD, pay_to == SHOP)
 // 2. build the purchase record and purchase_id
@@ -26,6 +29,7 @@ import { Budget, BudgetError, Revocations, signedByPrincipal, windowOf } from '.
 import { stopRecordData } from './recover.js';
 import { Broadcaster, buildPayment, buildRegisterData, grpcClient, nextNonce, type BuiltTx } from './concordium.js';
 import { attestPurchase, bearerOk, type AppDeps, type PurchaseLedger } from './server.js';
+import { redact } from './redact.js';
 
 /**
  * Hard cap per purchase, whatever the mandate or an over-limit approval says (testnet demo: 100 CCD,
@@ -48,6 +52,47 @@ export interface PurchaseConfig {
   spending: string;
   control: string;
   shop: string;
+  /** The one principal this enforcer pays for (MANDATE_PRINCIPAL). Written literally in the compose
+   *  file, so it is covered by the compose hash the attestation measures. */
+  principal: string;
+}
+
+/**
+ * Startup check: null if the config lets the enforcer start, else why not. The enforcer pays for one
+ * principal, so it refuses to start without a valid MANDATE_PRINCIPAL (main.ts exits with code 5).
+ */
+export function checkStartupConfig(env: Record<string, string | undefined>): string | null {
+  const p = env.MANDATE_PRINCIPAL;
+  if (!p) return 'MANDATE_PRINCIPAL is not set: the enforcer pays only for the one principal named in its compose file';
+  try {
+    AccountAddress.fromBase58(p);
+  } catch {
+    return 'MANDATE_PRINCIPAL is not a Concordium account address';
+  }
+  return null;
+}
+
+/** The enforcer's config, from the measured compose file. Empty strings when a value is not set. */
+export function purchaseConfig(): PurchaseConfig {
+  return {
+    spending: process.env.MANDATE_SPENDING ?? '', control: process.env.MANDATE_CONTROL ?? '',
+    shop: process.env.MANDATE_SHOP ?? '', principal: process.env.MANDATE_PRINCIPAL ?? '',
+  };
+}
+
+/**
+ * The mandate names the pinned principal, and `signature` is that account's wallet signature over
+ * mandate_id under its keys on chain. Returns the principal's account info, for the approval check.
+ */
+export async function checkPrincipal(mandate: Mandate, mid: string, signature: unknown, principal: string, chain: Pick<PurchaseChain, 'accountInfo'>): Promise<AccountInfo> {
+  if (!principal) throw new PurchaseError(500, 'MANDATE_PRINCIPAL must be set');
+  if (mandate.principal_account !== principal) throw new PurchaseError(422, "mandate names a different principal than this enforcer's");
+  if (!signature || typeof signature !== 'object') throw new PurchaseError(400, 'mandate signature missing: the principal must sign the mandate id');
+  const info = await chain.accountInfo(principal);
+  if (!(await signedByPrincipal(idSignMessage(mid), signature as AccountTransactionSignature, info))) {
+    throw new PurchaseError(403, "mandate signature does not verify against the principal account's on-chain keys");
+  }
+  return info;
 }
 
 export interface PurchaseChain {
@@ -116,12 +161,14 @@ export interface PurchaseResult {
 export interface PolicyState {
   budget: Budget;
   revocations: Revocations;
+  /** Per mandate: the payment whose send was attempted and not yet seen final. Stop reports it. */
+  paymentsInFlight: Map<string, { purchase_id: string; tx_hash: string }>;
   /** False until recovery from the chain has caught up (recover.ts). Purchases, Stop and status wait for it. */
   sync: { ready: boolean; reason?: string };
 }
 
 export function newPolicy(ready = true): PolicyState {
-  return { budget: new Budget(), revocations: new Revocations(), sync: { ready } };
+  return { budget: new Budget(), revocations: new Revocations(), paymentsInFlight: new Map(), sync: { ready } };
 }
 
 export interface PurchaseBody {
@@ -162,9 +209,13 @@ export async function runPurchase(
     validateMandate(mandate);
     validateQuote(quote);
   } catch (e) {
-    throw new PurchaseError(400, (e as Error).message);
+    throw new PurchaseError(400, redact(e));
   }
   const agentCard = checkAgentCard(body.agentCard);
+
+  // Before anything else: this enforcer's one principal, and their signature over this mandate.
+  const mid = mandateId(mandate);
+  const principalInfo = await checkPrincipal(mandate, mid, body.mandateSignature, cfg.principal, chain);
 
   // The mandate must name this enforcer and these accounts.
   if (mandate.spending_account !== cfg.spending) throw new PurchaseError(422, 'mandate names a different spending account');
@@ -177,9 +228,15 @@ export async function runPurchase(
   if (BigInt(quote.amount) > MAX_MICRO_CCD) throw new PurchaseError(422, `hard cap: amount must be at most ${MAX_MICRO_CCD} microCCD`);
   if (quote.pay_to !== cfg.shop) throw new PurchaseError(422, 'hard cap: pay_to must be SHOP');
 
-  const mid = mandateId(mandate);
   // Revoked mandates get no new reservations (spec "Revocation: the one rule").
   if (d.revocations.get(mid)) throw new PurchaseError(403, 'mandate revoked: the principal stopped this permission');
+  // A purchase is paid once: a replayed quote, or a replayed over-limit approval, stops here, also
+  // when its payment was only attempted (it may have landed). Before the budget check, so a retry
+  // is told why.
+  const qid = quoteId(quote);
+  const record = buildPurchaseRecord(mandate, mid, quote, qid);
+  const pid = purchaseId(record);
+  if (d.budget.hasPaid(pid)) throw new PurchaseError(409, 'this purchase was already paid or its payment was already sent (purchase_id seen before)');
   // Expiry is checked against chain time, not the host clock.
   const t = await chain.chainTime();
   const w = windowOf(mandate);
@@ -193,21 +250,15 @@ export async function runPurchase(
     throw new PurchaseError(422, `quote does not fit mandate: ${overLimit.map((p) => `${p.field}: ${p.reason}`).join('; ')}`);
   }
 
-  const qid = quoteId(quote);
   const shopInfo = await chain.accountInfo(quote.merchant);
   if (!(await verifyQuoteSignature(qid, quoteSignature, shopInfo))) {
     throw new PurchaseError(403, "quote signature does not verify against the shop account's on-chain keys");
   }
 
-  const record = buildPurchaseRecord(mandate, mid, quote, qid);
-  const pid = purchaseId(record);
-  // A purchase is paid once: a replayed quote, or a replayed over-limit approval, stops here.
-  if (d.budget.hasPaid(pid)) throw new PurchaseError(409, 'this purchase was already paid (purchase_id seen before)');
 
   // "Allow this once": the principal's signature over this exact quote id and amount.
   let approved = false;
   if (overLimit.length && body.overLimitApproval) {
-    const principalInfo = await chain.accountInfo(mandate.principal_account);
     if (!(await signedByPrincipal(approvalMessage(qid, quote.amount), body.overLimitApproval, principalInfo))) {
       throw new PurchaseError(403, 'over-limit approval is not the principal\'s signature for this quote and amount');
     }
@@ -263,38 +314,51 @@ export async function runPurchase(
     if (e instanceof BudgetError) throw new PurchaseError(422, e.message);
     throw e;
   }
-  let paymentSent = false;
+  const stopped = () => new PurchaseError(403, 'mandate revoked: the principal stopped this permission; payment NOT sent');
+  // True from the moment the payment send is attempted. After that nothing is released.
+  let paymentAttempted = false;
   let resFinal: { block: string; outcome: 'success' | 'reject' };
   let payFinal: { block: string; outcome: 'success' | 'reject' };
   let reserveMs: number;
   let payMs: number;
   try {
     const tRes0 = Date.now();
+    // Stop may have arrived while this purchase was checked and signed. Checked with no await
+    // between the check and the send call.
+    if (d.revocations.get(mid)) throw stopped();
     await sendAndCheck(chain, reservation, 'reservation');
     resFinal = await chain.broadcaster.waitFinalized(reservation.hash);
     if (resFinal.outcome !== 'success') throw new PurchaseError(502, `reservation rejected on chain (${reservation.hash}); payment NOT sent`);
     reserveMs = Date.now() - tRes0;
 
     const tPay0 = Date.now();
+    // Again right before the payment: if stopped, the signed payment is discarded (never sent).
+    // No await between this check, marking the purchase used, and the send call.
+    if (d.revocations.get(mid)) throw stopped();
+    if (d.budget.hasPaid(pid)) throw new PurchaseError(409, 'this purchase was already paid or its payment was already sent (purchase_id seen before)');
+    d.budget.markUsed(pid);
+    d.paymentsInFlight.set(mid, { purchase_id: pid, tx_hash: payment.hash });
+    paymentAttempted = true;
     await sendAndCheck(chain, payment, 'payment');
-    paymentSent = true;
     payFinal = await chain.broadcaster.waitFinalized(payment.hash);
     if (payFinal.outcome !== 'success') throw new PurchaseError(502, `payment rejected on chain (${payment.hash})`);
     payMs = Date.now() - tPay0;
   } catch (e) {
-    // Release only when the payment was never sent. A sent payment can still land until its
-    // expiry, so its reservation stays counted (spec release rule: never on a timeout).
-    if (!paymentSent) d.budget.release(mid, amount);
+    // Release only when the payment send was never attempted. Once attempted (even if the call
+    // threw or timed out) the payment may still land until its expiry, so the reservation stays
+    // counted and the purchase_id stays used (spec release rule: never on a timeout).
+    if (!paymentAttempted) d.budget.release(mid, amount);
     throw e;
   }
   d.budget.settle(mid, pid, amount);
+  if (d.paymentsInFlight.get(mid)?.purchase_id === pid) d.paymentsInFlight.delete(mid);
 
   const att = await attestPurchase(d, pid, payment.hash);
 
   const receipt: SpikeReceipt = {
     v: 1,
     mandate,
-    mandate_signature: body.mandateSignature ?? '',
+    mandate_signature: body.mandateSignature as SpikeReceipt['mandate_signature'],
     identity_proof: body.identityProof ?? null,
     quote,
     quote_signature: quoteSignature as SpikeReceipt['quote_signature'],
@@ -317,20 +381,22 @@ async function sendAndCheck(chain: PurchaseChain, tx: BuiltTx, what: string) {
   try {
     await chain.broadcaster.send(tx);
   } catch (e) {
-    throw new PurchaseError(502, `${what} send failed: ${(e as Error).message}`);
+    throw new PurchaseError(502, `${what} send failed: ${redact(e)}`);
   }
 }
 
 /**
  * Mount POST /spike/purchase, POST /revoke and GET /mandates/:id.
- * Config from env: MANDATE_SPENDING, MANDATE_CONTROL, MANDATE_SHOP.
+ * Config from env, set literally in the compose file: MANDATE_SPENDING, MANDATE_CONTROL, MANDATE_SHOP,
+ * MANDATE_PRINCIPAL.
  */
 export function registerPurchaseRoute(
   app: Hono, d: AppDeps, chain: PurchaseChain = grpcPurchaseChain(),
   policy: PolicyState = newPolicy(),
 ) {
   let inFlight = false;
-  const notReady = () => ({ error: `catching up with the chain: ${policy.sync.reason ?? 'not ready yet'}` });
+  // Public: a fixed message. The reason (node errors) goes to the log only, redacted (main.ts).
+  const notReady = () => ({ error: 'catching up with the chain; try again shortly' });
 
   // Budget and Stop status of a mandate. Public: a shop asks this before selling. The mandate (not
   // just its id) is needed, because payments recovered from the chain are counted by its window.
@@ -340,7 +406,7 @@ export function registerPurchaseRoute(
     try {
       validateMandate(body?.mandate);
     } catch (e) {
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: redact(e, [d.token]) }, 400);
     }
     const m = body!.mandate as Mandate;
     const id = mandateId(m);
@@ -357,15 +423,21 @@ export function registerPurchaseRoute(
     try {
       validateMandate(body?.mandate);
     } catch (e) {
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: redact(e, [d.token]) }, 400);
     }
     if (!body?.signature || typeof body.signature !== 'object') return c.json({ error: 'signature missing' }, 400);
     const m = body.mandate as Mandate;
     const mid = mandateId(m);
+    const { principal } = purchaseConfig();
+    if (!principal) return c.json({ error: 'MANDATE_PRINCIPAL must be set' }, 500);
+    // Only the pinned principal's mandates can be stopped, and only with that account's keys.
+    if (m.principal_account !== principal) return c.json({ error: "mandate names a different principal than this enforcer's" }, 422);
     try {
-      const info = await chain.accountInfo(m.principal_account);
+      const info = await chain.accountInfo(principal);
       const already = policy.revocations.get(mid);
-      const r = await policy.revocations.revoke(mid, m.principal_account, body.signature, info, await chain.chainTime());
+      const r = await policy.revocations.revoke(mid, principal, body.signature, info, await chain.chainTime());
+      // Read when the Stop took effect: a payment whose send already started may still land.
+      const inFlight = policy.paymentsInFlight.get(mid) ?? null;
       // Record it on chain from CONTROL, so a restart can't undo it (recover.ts reads it back).
       let recorded: string | null = r.tx ?? null;
       if (!already && chain.broadcaster.isEnabled) try {
@@ -383,29 +455,34 @@ export function registerPurchaseRoute(
         }
       } catch (e) {
         // Stopped in memory already; only the on-chain record failed. Say so, don't hide it.
-        console.error(`stop for ${mid} not recorded on chain: ${(e as Error).message}`);
+        console.error(`stop for ${mid} not recorded on chain: ${redact(e, [d.token])}`);
       }
-      return c.json({ revoked: true, mandate_id: mid, at: r.at, recorded_on_chain: recorded });
+      return c.json({
+        revoked: true, mandate_id: mid, at: r.at, recorded_on_chain: recorded,
+        payment_in_flight: inFlight,
+        ...(inFlight ? { note: 'a payment was already in flight when Stop arrived; it may still land. Nothing new will be paid.' } : {}),
+      });
     } catch (e) {
-      if (e instanceof BudgetError) return c.json({ error: e.message }, 403);
-      return c.json({ error: (e as Error).message }, 502);
+      if (e instanceof BudgetError) return c.json({ error: redact(e, [d.token]) }, 403);
+      return c.json({ error: redact(e, [d.token]) }, 502);
     }
   });
 
   app.post('/spike/purchase', async (c) => {
     if (!bearerOk(c.req.header('authorization'), d.token)) return c.json({ error: 'unauthorised' }, 401);
-    const cfg = { spending: process.env.MANDATE_SPENDING ?? '', control: process.env.MANDATE_CONTROL ?? '', shop: process.env.MANDATE_SHOP ?? '' };
-    if (!cfg.spending || !cfg.control || !cfg.shop) return c.json({ error: 'MANDATE_SPENDING, MANDATE_CONTROL and MANDATE_SHOP must be set' }, 500);
+    const cfg = purchaseConfig();
+    if (!cfg.spending || !cfg.control || !cfg.shop || !cfg.principal) return c.json({ error: 'MANDATE_SPENDING, MANDATE_CONTROL, MANDATE_SHOP and MANDATE_PRINCIPAL must be set' }, 500);
     if (!policy.sync.ready) return c.json(notReady(), 503);
     if (inFlight) return c.json({ error: 'a purchase is already in flight' }, 409);
     inFlight = true;
     try {
-      const body = await c.req.json();
+      const body = await c.req.json().catch(() => undefined);
+      if (body === undefined || typeof body !== 'object' || body === null) return c.json({ error: 'the request body must be a JSON object' }, 400);
       const r = await runPurchase({ ...d, ...policy, ledger: d.ledger as InMemoryLedger }, cfg, chain, body, { dryRun: c.req.query('dry_run') === '1' });
       return c.json(r);
     } catch (e) {
-      if (e instanceof PurchaseError) return c.json({ error: e.message }, e.status);
-      return c.json({ error: (e as Error).message }, 500);
+      if (e instanceof PurchaseError) return c.json({ error: redact(e, [d.token]) }, e.status);
+      return c.json({ error: redact(e, [d.token]) }, 500);
     } finally {
       inFlight = false;
     }

@@ -16,6 +16,7 @@ import { Hono } from 'hono';
 import { assertHex, reportData, toHex } from '@mandate/receipt';
 import type { DstackV1, InfoResponse, VersionResponse } from './dstack.js';
 import type { EnforcerKeys } from './keys.js';
+import { redact } from './redact.js';
 
 export interface PurchaseLedger {
   /** True if this enforcer built (and signed) the payment `txHash` for `purchaseId`. */
@@ -82,7 +83,7 @@ export async function attestPurchase(d: Pick<AppDeps, 'dstack' | 'keys' | 'info'
 export function createApp(d: AppDeps): Hono {
   const app = new Hono();
 
-  app.onError((err, c) => c.json({ error: err.message }, 500));
+  app.onError((err, c) => c.json({ error: redact(err, [d.token]) }, 500));
 
   app.get('/health', (c) => c.json({ ok: true, agent_version: d.version.version }));
 
@@ -95,7 +96,7 @@ export function createApp(d: AppDeps): Hono {
       assertHex(body?.purchaseId, 'purchaseId', 32);
       assertHex(body?.txHash, 'txHash', 32);
     } catch (e) {
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: redact(e, [d.token]) }, 400);
     }
     const purchaseId = body!.purchaseId as string;
     const txHash = body!.txHash as string;

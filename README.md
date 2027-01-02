@@ -25,6 +25,15 @@ Still not done:
 - The receipt check does not yet check the OS image and firmware measurements.
 - The `DstackApp` lock (`disableUpgrades()`) has not been run, so the app's owner could still allow
   other code.
+- **The enforcer on Phala does not check who signed the mandate.** Found 2 Jan: the deployed code
+  (compose hash `489b82c4…0aa39`) never verified `mandateSignature`, and accepted a mandate naming any
+  principal. So anything holding the bearer token (today, the app server) could have it pay under a
+  mandate it wrote itself, within the hard caps (at most 100 CCD, only to SHOP). The receipt check
+  would then fail check 1 ("signed by the principal"), but only after the payment. The first real
+  receipt was signed correctly, and check 1 passes on it. The fix is on branch
+  `enforcer-pin-principal` and is **not deployed**: it needs a new image, a compose file with
+  `MANDATE_PRINCIPAL` (a new compose hash on the allow-list), a redeploy, and new mandates that list
+  the new compose hash.
 
 **Check 10d and old receipts.** Check 10d reads the app's allow-list on Base at the payment's block.
 Public Base nodes keep only recent state, so for an older receipt such as the one above, 10d may say
@@ -147,8 +156,9 @@ pnpm typecheck
 Node 20+ (tested on 24), pnpm 11, Docker for the simulator.
 
 ```sh
-# enforcer against the local dstack simulator (simulator keys are fake; broadcasting is off)
-docker compose -f enforcer/docker-compose.sim.yml up -d --build
+# enforcer against the local dstack simulator (simulator keys are fake; broadcasting is off).
+# It refuses to start without MANDATE_PRINCIPAL, the one principal it pays for.
+MANDATE_PRINCIPAL=<PRINCIPAL account> docker compose -f enforcer/docker-compose.sim.yml up -d --build
 curl http://127.0.0.1:8000/keys
 
 # identity-proof page
@@ -175,6 +185,31 @@ pnpm verify check-payment --receipt r.json
 - No route signs caller-supplied bytes. `/attest` needs the bearer token and only attests purchases this enforcer built (spec v1.2: no public attest route).
 - Policy (accounts, caps, broadcast switch) is literal in the deployed compose file, because on
   Phala an encrypted env var's value is not part of the compose hash.
+- One principal per enforcer (branch `enforcer-pin-principal`, not deployed yet): `MANDATE_PRINCIPAL`
+  is literal in the compose file. Before any budget, signing or broadcast step, dry runs included,
+  the enforcer refuses a mandate naming another principal, and checks `mandateSignature` over the
+  mandate id against that account's keys on chain. "Allow this once" and Stop are checked against the
+  same pinned account. Without a valid `MANDATE_PRINCIPAL` the enforcer refuses to start (exit 5).
+- Every path that can sign or send a transaction is listed in `enforcer/test/paths.test.ts`, which
+  reads the source: a new call site of a signing or sending primitive fails that test until it is
+  reviewed, and the payment path must call `checkPrincipal` before any budget, nonce or signing step.
+- Error responses and log lines go through `redact` (`enforcer/src/redact.ts`): the bearer token,
+  long hex or base64 values (signatures, proofs) and anything quoting a signature map or an identity
+  proof are removed, and the text is cut at 300 characters. A non-JSON body gets a fixed 400 (the
+  JSON parser's own message quotes the body). Errors from the dstack client carry a fixed message
+  and the HTTP status only, never any part of the response (a GetKey response holds the key seed).
+  While catching up with the chain, public endpoints say only "catching up with the chain".
+- A payment is sent at most once. Right before its send is attempted the purchase is marked used,
+  and from then on neither it nor its budget is ever released, even if the send call fails or
+  finalization times out: the payment may still land. Over-counting is possible, under-counting not.
+- Stop is checked again right before the reservation is sent and right before the payment is sent,
+  with no wait between the check and the send. A Stop that arrives after the payment send started
+  says so in its response (`payment_in_flight`): that payment may still land, nothing new is paid.
+- **The enforcer trusts a single Concordium node** (`CONCORDIUM_NODE`, in the compose file) for
+  account keys (the principal's and the shop's signatures are checked against keys it reports),
+  chain time (expiry and windows), and payment and Stop history (the budget is rebuilt from it after
+  a restart). A lying or compromised node could make it accept a forged signature, a stale time, or
+  a short history. The receipt check in the browser reads the chain independently afterwards.
 - Expiry is checked against chain time, not the host clock. The enforcer reads "now" from the slot
   time of the last finalized Concordium block; the TDX host controls the guest's clock.
 - Until locked, allowed-code changes are public on Base: every compose hash the `DstackApp` owner

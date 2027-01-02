@@ -80,7 +80,7 @@ export function unixSocketTransport(socketPath = process.env.DSTACK_SOCKET ?? DE
 }
 
 function fromHex(v: unknown, field: string): Uint8Array {
-  if (typeof v !== 'string' || !/^(?:[0-9a-fA-F]{2})*$/.test(v)) throw new DstackError(`agent returned malformed ${field}`);
+  if (typeof v !== 'string' || !/^(?:[0-9a-fA-F]{2})*$/.test(v)) throw new DstackError(`the agent returned a malformed ${field.replace(/\[\d+\]$/, '[]')}`);
   return Uint8Array.from(Buffer.from(v, 'hex'));
 }
 
@@ -91,8 +91,18 @@ function str(v: unknown): string {
 export class DstackV1 {
   constructor(private readonly t: DstackTransport = unixSocketTransport()) {}
 
+  /**
+   * Errors from here carry a fixed message, the method and the HTTP status only, never any part of
+   * the response body: a GetKey body holds the key seed, even when it is truncated or an error.
+   */
   private async call(method: string, body: unknown): Promise<Record<string, unknown>> {
-    const res = await this.t.post(`/v1/${method}`, body);
+    let res: { status: number; body: string };
+    try {
+      res = await this.t.post(`/v1/${method}`, body);
+    } catch (e) {
+      const code = (e as { code?: unknown }).code;
+      throw new DstackError(`/v1/${method}: the guest agent could not be reached${typeof code === 'string' && /^[A-Z_]+$/.test(code) ? ` (${code})` : ''}`);
+    }
     let parsed: unknown;
     try {
       parsed = JSON.parse(res.body);
@@ -102,7 +112,7 @@ export class DstackV1 {
     const err = (parsed as { error?: unknown } | undefined)?.error;
     if (res.status === 404) {
       if (typeof err === 'string' && err.includes('Service not found')) {
-        throw new DstackError(`v1 is mounted but has no method ${method}: ${err}`, 404);
+        throw new DstackError(`v1 is mounted but has no method ${method}`, 404);
       }
       throw new AgentTooOldError(
         `dstack guest agent has no /v1 API (HTTP 404 on /v1/${method}). It predates dstack 0.6.0; ` +
@@ -111,7 +121,7 @@ export class DstackV1 {
       );
     }
     if (res.status !== 200 || typeof parsed !== 'object' || parsed === null) {
-      throw new DstackError(`/v1/${method} failed: HTTP ${res.status} ${typeof err === 'string' ? err : res.body.slice(0, 200)}`, res.status);
+      throw new DstackError(`/v1/${method} failed: HTTP ${res.status}, ${res.status === 200 ? 'the response is not a JSON object' : 'error response'}`, res.status);
     }
     return parsed as Record<string, unknown>;
   }
@@ -144,6 +154,7 @@ export class DstackV1 {
     const r = await this.call('GetKey', { domain, algorithm });
     const chain = r.signature_chain;
     if (!Array.isArray(chain) || chain.length !== 2) throw new DstackError('GetKey: expected a two-link signature_chain');
+    // Field errors below name the field, never its value.
     return {
       key: fromHex(r.key, 'key'),
       public_key: fromHex(r.public_key, 'public_key'),

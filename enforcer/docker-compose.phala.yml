@@ -5,7 +5,7 @@
 # "What Triggers a New Compose Hash"), so a value set that way is not covered by the attestation.
 # Only ENFORCER_TOKEN (an access secret, not policy) comes from the encrypted env.
 #
-# Fill the three account addresses and the image digest with scripts/render-phala-compose.ts.
+# Fill the four account addresses and the image digest with scripts/render-phala-compose.ts.
 services:
   enforcer:
     image: __ENFORCER_IMAGE__@__ENFORCER_DIGEST__
@@ -17,6 +17,8 @@ services:
       MANDATE_SPENDING: __SPENDING__
       MANDATE_CONTROL: __CONTROL__
       MANDATE_SHOP: __SHOP__
+      # The one principal whose signed mandates this enforcer pays for (and whose Stop it accepts).
+      MANDATE_PRINCIPAL: __PRINCIPAL__
       CONCORDIUM_NODE: grpc.testnet.concordium.com:20000
       PORT: "8000"
     volumes:
