@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   AccountAddress, AccountTransactionV0, buildBasicAccountSigner, signMessage, verifyAccountSignature,
 } from '@concordium/web-sdk';
@@ -586,6 +586,110 @@ describe('the pinned principal (MANDATE_PRINCIPAL, in the compose file)', () => 
     } finally {
       env();
     }
+  });
+});
+
+describe('errors and logs never carry signatures, the token or the identity proof', () => {
+  const PROOF = { presentationContext: 'aa'.repeat(32), proofValue: [{ proof: 'PROOFSENTINEL' + 'cd'.repeat(120) }], verifiableCredential: [] };
+  /** Run `fn` with console output captured; returns everything written. */
+  async function captured(fn: () => Promise<void>) {
+    const out: string[] = [];
+    const spies = (['log', 'error', 'warn', 'info'] as const).map((k) => vi.spyOn(console, k).mockImplementation((...a: unknown[]) => { out.push(a.map(String).join(' ')); }));
+    try {
+      await fn();
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+    return out.join('\n');
+  }
+  function expectClean(text: string, sigs: string[]) {
+    expect(text).not.toContain(TOKEN);
+    expect(text).not.toContain('PROOFSENTINEL');
+    expect(text).not.toContain('cd'.repeat(48));
+    for (const s of sigs) expect(text).not.toContain(s.slice(0, 48));
+  }
+  const sigHex = (sig: unknown) => Object.values(sig as Record<string, Record<string, string>>).flatMap((m) => Object.values(m));
+
+  it('a body that is not JSON gets a fixed 400, not the parser message (which quotes the body)', async () => {
+    env();
+    const { app } = await setup();
+    const r = await app.request('/spike/purchase', { method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: `${TOKEN} PROOFSENTINEL not json` });
+    expect(r.status).toBe(400);
+    const text = await r.text();
+    expect(text).toMatch(/JSON/);
+    expectClean(text, []);
+  });
+
+  it('a chain error that echoes the signature or proof is redacted, in the response and the log', async () => {
+    env();
+    const { keys } = await setup();
+    const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+    const mandateSignature = await signMandate(mandate);
+    const quoteSignature = await signQuote(quote);
+    const leaky = `node said: ${JSON.stringify({ mandateSignature, quoteSignature, identityProof: PROOF })} token=${TOKEN}`;
+    const { app } = await setup({ accountInfo: async () => { throw new Error(leaky); } });
+    let text = '';
+    const logs = await captured(async () => {
+      const r = await app.request('/spike/purchase?dry_run=1', {
+        method: 'POST', headers: { authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ mandate, quote, quoteSignature, mandateSignature, identityProof: PROOF }),
+      });
+      expect(r.status).toBeGreaterThanOrEqual(400);
+      text = await r.text();
+    });
+    expectClean(text + logs, [...sigHex(mandateSignature), ...sigHex(quoteSignature)]);
+  });
+
+  it('a validation error naming an attacker-chosen field does not echo a signature', async () => {
+    env();
+    const { app, keys } = await setup();
+    const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+    const mandateSignature = await signMandate(mandate);
+    const [hex] = sigHex(mandateSignature);
+    const r = await app.request('/spike/purchase?dry_run=1', {
+      method: 'POST', headers: { authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ mandate: { ...mandate, [hex!]: 1 }, quote, quoteSignature: await signQuote(quote), mandateSignature }),
+    });
+    expect(r.status).toBe(400);
+    expectClean(await r.text(), [hex!]);
+  });
+
+  it('a failed Stop record logs no signature', async () => {
+    env();
+    const ledger = new FakeLedger();
+    const pc = ledger.purchaseChain();
+    const { keys } = await setup();
+    const { mandate } = fixtures(keys.spend.publicKeyHex);
+    const signature = await signMessage(AccountAddress.fromBase58(ACCOUNTS.principal), revokeMessage(mandateId(mandate)), buildBasicAccountSigner(PRINCIPAL_KEY));
+    const { app } = await setup({ ...pc, broadcaster: { ...pc.broadcaster!, send: async () => { throw new Error(`rejected ${JSON.stringify(signature)} ${TOKEN}`); } } });
+    let text = '';
+    const logs = await captured(async () => {
+      const r = await app.request('/revoke', { method: 'POST', body: JSON.stringify({ mandate, signature }) });
+      expect(r.status).toBe(200);
+      text = await r.text();
+    });
+    expect(logs).toMatch(/not recorded on chain/);
+    expectClean(text + logs, sigHex(signature));
+  });
+
+  it('refusals (wrong signer, over the limit, bad token) quote no signature, token or proof', async () => {
+    env();
+    const { app, keys } = await setup();
+    const { mandate, quote } = fixtures(keys.spend.publicKeyHex);
+    const wrong = await signMandate(mandate, ACCOUNTS.principal, STRANGER_KEY);
+    const quoteSignature = await signQuote(quote);
+    const texts: string[] = [];
+    const logs = await captured(async () => {
+      for (const [auth, m, q, sig] of [
+        [`Bearer ${TOKEN}`, mandate, quote, wrong],
+        [`Bearer ${TOKEN}x`, mandate, quote, wrong],
+        [`Bearer ${TOKEN}`, mandate, { ...quote, amount: '90000000' }, await signMandate(mandate)],
+      ] as const) {
+        const r = await app.request('/spike/purchase?dry_run=1', { method: 'POST', headers: { authorization: auth }, body: JSON.stringify({ mandate: m, quote: q, quoteSignature, mandateSignature: sig, identityProof: PROOF }) });
+        expect(r.status).toBeGreaterThanOrEqual(400);
+        texts.push(await r.text());
+      }
+    });
+    expectClean(texts.join('\n') + logs, [...sigHex(wrong), ...sigHex(quoteSignature)]);
   });
 });
 

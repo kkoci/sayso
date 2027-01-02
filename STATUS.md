@@ -45,6 +45,21 @@ and firmware measurements, and the `disableUpgrades()` lock.
   another principal, `MANDATE_PRINCIPAL` unset. "Over-limit approval by another account" already
   passed, because the old code checked the approval against the mandate's own principal; it's kept
   as a regression test.
+- Also on the branch: the enforcer refuses to start (exit 5) without a valid `MANDATE_PRINCIPAL`,
+  before it contacts dstack. The simulator compose file now requires it too.
+- Paths that sign or send (checked by `enforcer/test/paths.test.ts`, which fails on any new one):
+  1. the payment: `runPurchase` builds the SPENDING transfer (spend key) and the CONTROL reservation
+     (control key), then sends both. Its only caller is `POST /spike/purchase` (bearer token).
+     `checkPrincipal` (pinned principal + mandate signature) runs before any budget, nonce, signing
+     or sending step, dry runs included.
+  2. Stop: `POST /revoke` has CONTROL sign and send a STOP RegisterData. It moves no money. It runs
+     only after the pinned-principal check and the principal's Stop signature, not the mandate
+     signature (the Stop signature is over the mandate id too).
+  3. The builders (`buildPayment`, `buildRegisterData`) and the one sender (`Broadcaster.send`), used
+     only by 1 and 2. `EnclaveKey.signInternal` has no callers. `/attest` signs no transaction.
+- Errors and logs: leak tests, written first, found four leaks, all fixed with `redact`: a non-JSON
+  body (the parser quoted it), a chain error quoting the request, a validation error naming an
+  attacker-chosen field, and a failed Stop record logging the node's error.
 - To deploy (not done): build and push a new image, render the compose file with
   `--principal 3kjLFEfFtBQo57F2qy9MxQdJ7LjaRC8oVagNDCLhSzbho3PGQW`, add its compose hash to the
   `DstackApp` allow-list and upgrade the CVM, then sign new mandates whose `allowed_code` lists the new

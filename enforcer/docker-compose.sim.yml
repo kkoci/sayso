@@ -1,5 +1,6 @@
 # Local run against the dstack simulator (built from Dstack-TEE/dstack v0.6.4, see simulator/).
-#   docker compose -f enforcer/docker-compose.sim.yml up --build
+#   MANDATE_PRINCIPAL=<account> docker compose -f enforcer/docker-compose.sim.yml up --build
+# The enforcer refuses to start without MANDATE_PRINCIPAL.
 # Only the enforcer mounts the socket volume. Simulator keys are fake: never put them on a real account.
 name: mandate-sim
 services:
@@ -23,7 +24,7 @@ services:
       MANDATE_SPENDING: ${MANDATE_SPENDING:-}
       MANDATE_CONTROL: ${MANDATE_CONTROL:-}
       MANDATE_SHOP: ${MANDATE_SHOP:-}
-      MANDATE_PRINCIPAL: ${MANDATE_PRINCIPAL:-}
+      MANDATE_PRINCIPAL: ${MANDATE_PRINCIPAL:?set MANDATE_PRINCIPAL to the principal account}
     volumes:
       - dstack-socket:/var/run/dstack
     ports:

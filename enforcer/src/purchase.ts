@@ -29,6 +29,7 @@ import { Budget, BudgetError, Revocations, signedByPrincipal, windowOf } from '.
 import { stopRecordData } from './recover.js';
 import { Broadcaster, buildPayment, buildRegisterData, grpcClient, nextNonce, type BuiltTx } from './concordium.js';
 import { attestPurchase, bearerOk, type AppDeps, type PurchaseLedger } from './server.js';
+import { redact } from './redact.js';
 
 /**
  * Hard cap per purchase, whatever the mandate or an over-limit approval says (testnet demo: 100 CCD,
@@ -54,6 +55,21 @@ export interface PurchaseConfig {
   /** The one principal this enforcer pays for (MANDATE_PRINCIPAL). Written literally in the compose
    *  file, so it is covered by the compose hash the attestation measures. */
   principal: string;
+}
+
+/**
+ * Startup check: null if the config lets the enforcer start, else why not. The enforcer pays for one
+ * principal, so it refuses to start without a valid MANDATE_PRINCIPAL (main.ts exits with code 5).
+ */
+export function checkStartupConfig(env: Record<string, string | undefined>): string | null {
+  const p = env.MANDATE_PRINCIPAL;
+  if (!p) return 'MANDATE_PRINCIPAL is not set: the enforcer pays only for the one principal named in its compose file';
+  try {
+    AccountAddress.fromBase58(p);
+  } catch {
+    return 'MANDATE_PRINCIPAL is not a Concordium account address';
+  }
+  return null;
 }
 
 /** The enforcer's config, from the measured compose file. Empty strings when a value is not set. */
@@ -191,7 +207,7 @@ export async function runPurchase(
     validateMandate(mandate);
     validateQuote(quote);
   } catch (e) {
-    throw new PurchaseError(400, (e as Error).message);
+    throw new PurchaseError(400, redact(e));
   }
   const agentCard = checkAgentCard(body.agentCard);
 
@@ -348,7 +364,7 @@ async function sendAndCheck(chain: PurchaseChain, tx: BuiltTx, what: string) {
   try {
     await chain.broadcaster.send(tx);
   } catch (e) {
-    throw new PurchaseError(502, `${what} send failed: ${(e as Error).message}`);
+    throw new PurchaseError(502, `${what} send failed: ${redact(e)}`);
   }
 }
 
@@ -372,7 +388,7 @@ export function registerPurchaseRoute(
     try {
       validateMandate(body?.mandate);
     } catch (e) {
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: redact(e, [d.token]) }, 400);
     }
     const m = body!.mandate as Mandate;
     const id = mandateId(m);
@@ -389,7 +405,7 @@ export function registerPurchaseRoute(
     try {
       validateMandate(body?.mandate);
     } catch (e) {
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: redact(e, [d.token]) }, 400);
     }
     if (!body?.signature || typeof body.signature !== 'object') return c.json({ error: 'signature missing' }, 400);
     const m = body.mandate as Mandate;
@@ -419,12 +435,12 @@ export function registerPurchaseRoute(
         }
       } catch (e) {
         // Stopped in memory already; only the on-chain record failed. Say so, don't hide it.
-        console.error(`stop for ${mid} not recorded on chain: ${(e as Error).message}`);
+        console.error(`stop for ${mid} not recorded on chain: ${redact(e, [d.token])}`);
       }
       return c.json({ revoked: true, mandate_id: mid, at: r.at, recorded_on_chain: recorded });
     } catch (e) {
-      if (e instanceof BudgetError) return c.json({ error: e.message }, 403);
-      return c.json({ error: (e as Error).message }, 502);
+      if (e instanceof BudgetError) return c.json({ error: redact(e, [d.token]) }, 403);
+      return c.json({ error: redact(e, [d.token]) }, 502);
     }
   });
 
@@ -436,12 +452,13 @@ export function registerPurchaseRoute(
     if (inFlight) return c.json({ error: 'a purchase is already in flight' }, 409);
     inFlight = true;
     try {
-      const body = await c.req.json();
+      const body = await c.req.json().catch(() => undefined);
+      if (body === undefined || typeof body !== 'object' || body === null) return c.json({ error: 'the request body must be a JSON object' }, 400);
       const r = await runPurchase({ ...d, ...policy, ledger: d.ledger as InMemoryLedger }, cfg, chain, body, { dryRun: c.req.query('dry_run') === '1' });
       return c.json(r);
     } catch (e) {
-      if (e instanceof PurchaseError) return c.json({ error: e.message }, e.status);
-      return c.json({ error: (e as Error).message }, 500);
+      if (e instanceof PurchaseError) return c.json({ error: redact(e, [d.token]) }, e.status);
+      return c.json({ error: redact(e, [d.token]) }, 500);
     } finally {
       inFlight = false;
     }

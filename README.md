@@ -156,8 +156,9 @@ pnpm typecheck
 Node 20+ (tested on 24), pnpm 11, Docker for the simulator.
 
 ```sh
-# enforcer against the local dstack simulator (simulator keys are fake; broadcasting is off)
-docker compose -f enforcer/docker-compose.sim.yml up -d --build
+# enforcer against the local dstack simulator (simulator keys are fake; broadcasting is off).
+# It refuses to start without MANDATE_PRINCIPAL, the one principal it pays for.
+MANDATE_PRINCIPAL=<PRINCIPAL account> docker compose -f enforcer/docker-compose.sim.yml up -d --build
 curl http://127.0.0.1:8000/keys
 
 # identity-proof page
@@ -188,7 +189,14 @@ pnpm verify check-payment --receipt r.json
   is literal in the compose file. Before any budget, signing or broadcast step, dry runs included,
   the enforcer refuses a mandate naming another principal, and checks `mandateSignature` over the
   mandate id against that account's keys on chain. "Allow this once" and Stop are checked against the
-  same pinned account.
+  same pinned account. Without a valid `MANDATE_PRINCIPAL` the enforcer refuses to start (exit 5).
+- Every path that can sign or send a transaction is listed in `enforcer/test/paths.test.ts`, which
+  reads the source: a new call site of a signing or sending primitive fails that test until it is
+  reviewed, and the payment path must call `checkPrincipal` before any budget, nonce or signing step.
+- Error responses and log lines go through `redact` (`enforcer/src/redact.ts`): the bearer token,
+  long hex or base64 values (signatures, proofs) and anything quoting a signature map or an identity
+  proof are removed, and the text is cut at 300 characters. A non-JSON body gets a fixed 400 (the
+  JSON parser's own message quotes the body).
 - Expiry is checked against chain time, not the host clock. The enforcer reads "now" from the slot
   time of the last finalized Concordium block; the TDX host controls the guest's clock.
 - Until locked, allowed-code changes are public on Base: every compose hash the `DstackApp` owner
